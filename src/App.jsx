@@ -1,0 +1,492 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  ExternalLink,
+  FileSpreadsheet,
+  FolderOpen,
+  LayoutDashboard,
+  Lock,
+  Menu,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { fetchBootstrap, postAction } from './services/api';
+import {
+  getMyUnits,
+  isAdminUnlocked,
+  isPortalUnlocked,
+  setAdminUnlocked,
+  setPortalUnlocked,
+} from './config/appConfig';
+import { SCHOOL_INFO } from './data/sksjData';
+import { isEmbeddedInIframe } from './utils/downloadHelper';
+import AccessGate from './components/AccessGate';
+import DashboardPage from './pages/DashboardPage';
+import KehadiranPage from './pages/KehadiranPage';
+import RphPage from './pages/RphPage';
+import FailDigitalPage from './pages/FailDigitalPage';
+import BorangDigitalPage from './pages/BorangDigitalPage';
+import SenaraiMuridPage from './pages/SenaraiMuridPage';
+import StatusUnitPage from './pages/StatusUnitPage';
+import TetapanPage from './pages/TetapanPage';
+
+const NAV_GROUPS = [
+  {
+    label: 'Utama',
+    items: [
+      { id: 'utama', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'status', label: 'Status Unit', icon: BarChart3 },
+    ],
+  },
+  {
+    label: 'Pengurusan Mingguan',
+    items: [
+      { id: 'kehadiran', label: 'Kehadiran', icon: ClipboardCheck },
+      { id: 'rph', label: 'RPH & Laporan', icon: BookOpen },
+    ],
+  },
+  {
+    label: 'Dokumentasi & Rekod',
+    items: [
+      { id: 'murid', label: 'Senarai Murid', icon: Users },
+      { id: 'fail', label: 'Fail Digital', icon: FolderOpen },
+      { id: 'borang', label: 'Borang & E-Sijil', icon: FileSpreadsheet },
+    ],
+  },
+  {
+    label: 'Sistem',
+    items: [{ id: 'tetapan', label: 'Tetapan', icon: Settings }],
+  },
+];
+
+const PAGE_LABELS = {
+  utama: 'Dashboard',
+  status: 'Status Unit',
+  kehadiran: 'Kehadiran',
+  rph: 'RPH & Laporan',
+  fail: 'Fail Digital',
+  borang: 'Borang & E-Sijil',
+  murid: 'Senarai Murid',
+  tetapan: 'Tetapan Sistem',
+};
+
+export default function App() {
+  const [unlocked, setUnlocked] = useState(() => isPortalUnlocked());
+  const [adminUnlocked, setAdminUnlockedState] = useState(() => isAdminUnlocked());
+  const [page, setPage] = useState('utama');
+  const [focusedUnit, setFocusedUnit] = useState('');
+  const [myUnits] = useState(() => getMyUnits());
+  const [db, setDb] = useState(null);
+  const [mode, setMode] = useState('demo');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const showToast = useCallback((message, type = 'success') => {
+    setToast({ message, type, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const loadData = useCallback(
+    async (fresh = false) => {
+      try {
+        if (db) setRefreshing(true);
+        else setLoading(true);
+        const res = await fetchBootstrap(fresh);
+        setMode(res.mode);
+        setDb(res.data);
+      } catch (err) {
+        showToast(err.message || 'Gagal memuatkan data portal.', 'error');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [db, showToast]
+  );
+
+  useEffect(() => {
+    if (!unlocked) return;
+    loadData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocked]);
+
+  const handleUnlock = () => {
+    setPortalUnlocked(true);
+    setUnlocked(true);
+  };
+
+  const handleLock = () => {
+    setPortalUnlocked(false);
+    setAdminUnlocked(false);
+    setUnlocked(false);
+    setAdminUnlockedState(false);
+    setMobileMenuOpen(false);
+  };
+
+  const handleAdminUnlock = () => {
+    setAdminUnlocked(true);
+    setAdminUnlockedState(true);
+  };
+
+  const handleAdminLock = () => {
+    setAdminUnlocked(false);
+    setAdminUnlockedState(false);
+  };
+
+  const handleOpenUnitAction = (targetPage, unitName) => {
+    setFocusedUnit(unitName);
+    setPage(targetPage);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigate = (targetPage) => {
+    setPage(targetPage);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSaveAction = async (action, payload) => {
+    const res = await postAction(action, payload);
+    if (!res || res.ok !== true) {
+      throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
+    }
+    if (res.data) {
+      setDb(res.data);
+    } else {
+      await loadData(true);
+    }
+    return res;
+  };
+
+  if (!unlocked) {
+    return <AccessGate onUnlock={handleUnlock} />;
+  }
+
+  const sesi = db?.tetapan?.sesi || SCHOOL_INFO.sesi;
+  const inIframe = isEmbeddedInIframe();
+
+  const renderSidebarNav = () => (
+    <div className="flex flex-col h-full bg-[#141c2b] text-slate-200 select-none">
+      {/* Brand Header */}
+      <div className="px-4 pt-5 pb-4 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => handleNavigate('utama')}
+          className="flex items-center gap-3 text-left cursor-pointer min-w-0 group"
+        >
+          <div className="w-10 h-10 rounded-xl bg-white p-1 shadow-sm ring-1 ring-white/15 flex items-center justify-center shrink-0">
+            <img
+              src="./assets/logo_sksj.png"
+              alt="Logo SK Subang Jaya"
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="font-display font-extrabold text-[18px] leading-none tracking-tight flex items-baseline">
+              <span className="text-white">koku</span>
+              <span className="text-[#f2c14e]">360</span>
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1 truncate">SK Subang Jaya</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+          aria-label="Tutup menu"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Grouped Navigation */}
+      <nav className="flex-1 overflow-y-auto k-dark-scroll px-3 py-3 space-y-5">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="space-y-1">
+            <div className="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-slate-500">
+              {group.label}
+            </div>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = page === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] transition cursor-pointer ${
+                      active
+                        ? 'bg-[#a91d26] text-white font-semibold shadow-sm shadow-black/25'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white font-medium'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-[17px] h-[17px] shrink-0 ${
+                        active ? 'text-white' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                    {item.id === 'tetapan' &&
+                      (adminUnlocked ? (
+                        <ShieldCheck
+                          className={`w-3.5 h-3.5 ml-auto shrink-0 ${
+                            active ? 'text-rose-100' : 'text-emerald-400'
+                          }`}
+                        />
+                      ) : (
+                        <Lock
+                          className={`w-3.5 h-3.5 ml-auto shrink-0 ${
+                            active ? 'text-rose-100/90' : 'text-slate-500'
+                          }`}
+                        />
+                      ))}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* Minimal Status Indicator & Controls Footer */}
+      <div className="px-4 py-3 border-t border-white/[0.08] bg-[#101724] flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => handleNavigate('tetapan')}
+          title={mode === 'live' ? 'Tetapan sambungan' : 'Mod Demo Tempatan · Klik untuk Tetapan'}
+          aria-label={mode === 'live' ? 'Status sambungan aktif' : 'Mod Demo Tempatan'}
+          className="flex items-center gap-2 text-[11.5px] font-medium text-slate-300 hover:text-white cursor-pointer min-w-0 py-1"
+        >
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+              mode === 'live'
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                : 'bg-[#f2c14e]'
+            }`}
+          />
+          {mode !== 'live' && <span className="truncate">Mod Demo Tempatan</span>}
+        </button>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => loadData(true)}
+            disabled={refreshing}
+            title="Segerak data terkini"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={handleLock}
+            title="Kunci portal"
+            aria-label="Kunci portal"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f7f8fa] text-slate-900 flex overflow-x-clip">
+      {/* Desktop Dark Obsidian Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen shadow-sm z-30">
+        {renderSidebarNav()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[84vw] h-full shadow-2xl">
+            {renderSidebarNav()}
+          </aside>
+        </div>
+      )}
+
+      {/* Right Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen pb-20 lg:pb-0">
+        {/* Crisp White Top Context Bar */}
+        <header className="sticky top-0 z-20 min-h-[68px] bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-7 py-2.5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-1.5 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer"
+              aria-label="Menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-[19px] font-bold text-slate-950 leading-tight truncate">
+                {PAGE_LABELS[page] || 'Portal'}
+              </h1>
+              <div className="text-[11.5px] sm:text-xs text-slate-500 truncate mt-0.5">
+                SK Subang Jaya · Sesi {sesi}
+              </div>
+            </div>
+          </div>
+
+          {inIframe && (
+            <a
+              href={window.location.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Buka portal Koku360 dalam tab pelayar penuh"
+              className="k-btn-secondary text-xs py-1.5 px-3 shrink-0"
+            >
+              <span className="hidden sm:inline">Tab Penuh</span>
+              <ExternalLink className="w-3.5 h-3.5 text-[#a91d26]" />
+            </a>
+          )}
+        </header>
+
+        {/* Main Workspace Canvas */}
+        <main className="flex-1 w-full max-w-[1260px] mx-auto px-4 sm:px-7 py-6">
+          {loading || !db ? (
+            <div className="py-28 flex flex-col items-center justify-center gap-3 text-slate-500">
+              <RefreshCw className="w-6 h-6 animate-spin text-[#a91d26]" />
+              <p className="text-sm font-medium">Memuatkan Koku360 SK Subang Jaya...</p>
+            </div>
+          ) : (
+            <>
+              {page === 'utama' && (
+                <DashboardPage
+                  db={db}
+                  onNavigate={handleNavigate}
+                />
+              )}
+              {page === 'kehadiran' && (
+                <KehadiranPage
+                  db={db}
+                  initialUnit={focusedUnit}
+                  myUnits={myUnits}
+                  onSaveAction={handleSaveAction}
+                  showToast={showToast}
+                />
+              )}
+              {page === 'rph' && (
+                <RphPage
+                  db={db}
+                  initialUnit={focusedUnit}
+                  myUnits={myUnits}
+                  onSaveAction={handleSaveAction}
+                  showToast={showToast}
+                />
+              )}
+              {page === 'fail' && <FailDigitalPage />}
+              {page === 'borang' && (
+                <BorangDigitalPage
+                  db={db}
+                  myUnits={myUnits}
+                  onSaveAction={handleSaveAction}
+                  showToast={showToast}
+                />
+              )}
+              {page === 'murid' && (
+                <SenaraiMuridPage
+                  db={db}
+                  initialUnit={focusedUnit}
+                />
+              )}
+              {page === 'status' && (
+                <StatusUnitPage db={db} onOpenUnitAction={handleOpenUnitAction} />
+              )}
+              {page === 'tetapan' && (
+                <TetapanPage
+                  db={db}
+                  mode={mode}
+                  adminUnlocked={adminUnlocked}
+                  onAdminUnlock={handleAdminUnlock}
+                  onAdminLock={handleAdminLock}
+                  onReload={loadData}
+                  onSaveAction={handleSaveAction}
+                  showToast={showToast}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        {/* Quiet Institutional Footer */}
+        <footer className="hidden lg:flex max-w-[1260px] w-full mx-auto px-7 py-4 items-center justify-between text-[11.5px] text-slate-400 border-t border-slate-200/70">
+          <span>Unit Kokurikulum · Sekolah Kebangsaan Subang Jaya</span>
+          <span>Ilmu Suluh Hidup · Sesi {sesi}</span>
+        </footer>
+      </div>
+
+      {/* Minimalist Mobile Bottom Navigation (5 Clean Targets) */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1">
+        {[
+          { id: 'utama', label: 'Utama', icon: LayoutDashboard },
+          { id: 'kehadiran', label: 'Hadir', icon: ClipboardCheck },
+          { id: 'rph', label: 'RPH', icon: BookOpen },
+          { id: 'borang', label: 'Borang', icon: FileSpreadsheet },
+          { id: 'status', label: 'Status', icon: BarChart3 },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = page === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNavigate(item.id)}
+              className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[10.5px] font-semibold transition cursor-pointer ${
+                active ? 'text-[#a91d26] bg-[#fdf2f3]' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-4 h-4 mb-0.5" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Clean Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-5 inset-x-4 sm:inset-x-auto sm:right-5 z-50 sm:max-w-sm">
+          <div
+            className={`px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center gap-2.5 ${
+              toast.type === 'error'
+                ? 'bg-[#7a1219] text-white border-[#a91d26]'
+                : toast.type === 'info'
+                  ? 'bg-[#141c2b] text-white border-slate-700'
+                  : 'bg-[#141c2b] text-white border-slate-700'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <XCircle className="w-4 h-4 text-rose-300 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            <span>{toast.message}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

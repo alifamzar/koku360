@@ -1,0 +1,27 @@
+{
+  "name": "koku360-sksj",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Koku360 — Portal Pengurusan Kokurikulum Bersepadu SK Subang Jaya",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.9",
+    "vite": "^6.1.1"
+  }
+}

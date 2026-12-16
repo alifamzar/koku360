@@ -1,0 +1,214 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --ink: #0f172a;
+    --sidebar-bg: #141c2b;
+    --sidebar-hover: rgba(255, 255, 255, 0.06);
+    --brand-crimson: #a91d26;
+    --brand-crimson-hover: #8e161e;
+    --brand-crimson-soft: #fdf2f3;
+    --brand-crimson-border: #f5cfd3;
+    --brand-gold: #c99716;
+    --brand-gold-bright: #f2c14e;
+    --brand-gold-soft: #fef9e7;
+    --surface-canvas: #f7f8fa;
+    --surface-card: #ffffff;
+    --border-subtle: #e6e8ee;
+  }
+
+  html {
+    background-color: var(--surface-canvas);
+    color: var(--ink);
+  }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--surface-canvas);
+    color: #0f172a;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer components {
+  /* Section eyebrow matching reference aesthetic */
+  .k-eyebrow {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--brand-crimson);
+  }
+
+  /* Elevated crisp white card */
+  .k-card {
+    background: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 14px rgba(15, 23, 42, 0.02);
+  }
+
+  .k-input {
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid #d5dae3;
+    background: #ffffff;
+    padding: 0.525rem 0.8rem;
+    font-size: 0.875rem;
+    color: #0f172a;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  .k-input:hover {
+    border-color: #bcc4d2;
+  }
+
+  .k-input:focus {
+    outline: none;
+    border-color: var(--brand-crimson);
+    box-shadow: 0 0 0 3px rgba(169, 29, 38, 0.12);
+  }
+
+  .k-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #334155;
+    margin-bottom: 0.35rem;
+  }
+
+  /* Primary CTA: SKSJ Royal Crimson */
+  .k-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    border-radius: 10px;
+    background: var(--brand-crimson);
+    color: #ffffff;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    padding: 0.55rem 1.05rem;
+    box-shadow: 0 1px 2px rgba(169, 29, 38, 0.22);
+    transition: background-color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
+    cursor: pointer;
+  }
+
+  .k-btn-primary:hover:not(:disabled) {
+    background: var(--brand-crimson-hover);
+    box-shadow: 0 3px 10px rgba(169, 29, 38, 0.24);
+  }
+
+  .k-btn-primary:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
+
+  .k-btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  /* Clean white crisp button */
+  .k-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    border-radius: 10px;
+    border: 1px solid #d9dee8;
+    background: #ffffff;
+    color: #1e293b;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    padding: 0.525rem 0.95rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    cursor: pointer;
+  }
+
+  .k-btn-secondary:hover:not(:disabled) {
+    background: #f8fafc;
+    border-color: #b8c1d1;
+    color: #0f172a;
+  }
+
+  .k-btn-secondary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .k-btn-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    border-radius: 10px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.45rem 0.8rem;
+    transition: background-color 150ms ease, border-color 150ms ease;
+    cursor: pointer;
+  }
+
+  .k-btn-danger:hover:not(:disabled) {
+    background: #fee2e2;
+    border-color: #fca5a5;
+  }
+}
+
+/* Dark sidebar thin subtle scrollbar */
+.k-dark-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.k-dark-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.k-dark-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.16);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.3);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes k-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
+.k-progress-bar {
+  animation: k-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}

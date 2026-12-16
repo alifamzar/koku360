@@ -1,0 +1,495 @@
+import { getGasUrl } from '../config/appConfig';
+import { buildDemoSeedData, calcKehadiranPeratus } from '../data/sksjData';
+
+const DEMO_DB_KEY = 'koku360_demo_db_v2';
+let memoryDemoDb = null;
+
+function slug(str) {
+  return String(str || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function loadDemoDb() {
+  try {
+    const raw = localStorage.getItem(DEMO_DB_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.tetapan && Array.isArray(parsed.murid)) {
+        memoryDemoDb = parsed;
+        return parsed;
+      }
+    }
+  } catch {}
+  if (memoryDemoDb && memoryDemoDb.tetapan && Array.isArray(memoryDemoDb.murid)) {
+    return memoryDemoDb;
+  }
+  const seed = buildDemoSeedData();
+  saveDemoDb(seed);
+  return seed;
+}
+
+function saveDemoDb(db) {
+  memoryDemoDb = db;
+  try {
+    localStorage.setItem(DEMO_DB_KEY, JSON.stringify(db));
+  } catch (e) {
+    console.warn('localStorage demo quota/access warning (menggunakan memori sementara):', e);
+  }
+}
+
+export function resetDemoDb() {
+  const seed = buildDemoSeedData();
+  saveDemoDb(seed);
+  return seed;
+}
+
+export function isLiveMode() {
+  return Boolean(getGasUrl());
+}
+
+export async function testGasConnection(url) {
+  const target = String(url || '').trim();
+  if (!target) throw new Error('Sila masukkan URL Google Apps Script Web App (/exec).');
+  const sep = target.includes('?') ? '&' : '?';
+  const res = await fetch(`${target}${sep}action=ping`, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Sambungan gagal.');
+  return json;
+}
+
+export async function fetchBootstrap(fresh = false) {
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    return { mode: 'demo', data: loadDemoDb() };
+  }
+  const sep = gasUrl.includes('?') ? '&' : '?';
+  const url = `${gasUrl}${sep}action=bootstrap${fresh ? '&fresh=1' : ''}`;
+  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) {
+    throw new Error(json.error || 'Gagal memuat turun data daripada Google Sheets.');
+  }
+  return { mode: 'live', cached: Boolean(json.cached), data: json.data };
+}
+
+/**
+ * Menghantar mutasi POST ke Google Apps Script (text/plain untuk elak CORS preflight)
+ * atau melaksanakan operasi penuh pada Demo DB apabila belum disambung ke GAS.
+ */
+export async function postAction(action, payload = {}) {
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    return runDemoMutation(action, payload);
+  }
+
+  // Auto-retry sekali jika pelayan GAS sibuk seketika (LockService) atau ralat rangkaian
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const res = await fetch(gasUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, ...payload }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        throw new Error(`Pelayan memulangkan ralat HTTP ${res.status}.`);
+      }
+
+      const rawText = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error('Maklum balas pelayan Google Apps Script tidak sah. Sila semak pautan Web App.');
+      }
+
+      if (!json || json.ok !== true) {
+        const msg = (json && json.error) || 'Operasi simpan gagal disahkan oleh pelayan.';
+        if (attempt === 0 && String(msg).toLowerCase().includes('sibuk')) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        const err = new Error(msg);
+        err.noRetry = true;
+        throw err;
+      }
+
+      return json;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (err?.name === 'AbortError') {
+        lastError = new Error('Sambungan ke Google Apps Script melebihi had masa. Sila cuba semula.');
+      } else {
+        lastError = err;
+      }
+      if (err?.noRetry) throw lastError;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+  throw lastError || new Error('Ralat rangkaian ke Google Apps Script.');
+}
+
+function upsertByKey(list, keyField, rowObj) {
+  const idx = list.findIndex((item) => String(item[keyField]) === String(rowObj[keyField]));
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...rowObj };
+  } else {
+    list.push(rowObj);
+  }
+}
+
+function removeByKey(list, keyField, idVal) {
+  const idx = list.findIndex((item) => String(item[keyField]) === String(idVal));
+  if (idx >= 0) list.splice(idx, 1);
+}
+
+function runDemoMutation(action, payload) {
+  const db = loadDemoDb();
+  const now = new Date().toISOString();
+  const data = payload.data || {};
+  let result = {};
+
+  switch (action) {
+    case 'saveAttendance': {
+      const p = Number(data.perjumpaan);
+      const sesiId = data.sesiId || `${slug(data.unit)}_P${p}`;
+      const records = data.records || [];
+      const hadirCount = records.filter((r) => r.status === 'H' || r.status === 'W').length;
+      const total = records.length;
+      const peratus = total > 0 ? Math.round((hadirCount / total) * 1000) / 10 : 0;
+
+      upsertByKey(db.kehadiranSesi, 'Sesi_ID', {
+        Sesi_ID: sesiId,
+        Unit: data.unit,
+        Kategori: data.kategori,
+        Perjumpaan: p,
+        Tarikh: data.tarikh || '',
+        Hari: data.hari || '',
+        Masa: data.masa || '',
+        Tempat: data.tempat || '',
+        Guru_Hadir: data.guruHadir || '',
+        Jumlah_Guru: data.jumlahGuru || '',
+        Hadir_Murid: hadirCount,
+        Jumlah_Murid: total,
+        Peratus: peratus,
+        Catatan: data.catatan || '',
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+
+      const minP = Math.max(1, Number(db.tetapan?.min_perjumpaan || 12));
+      records.forEach((rec) => {
+        const keyId = `${rec.idMurid}__${slug(data.unit)}`;
+        let existing = db.kehadiranMurid.find((r) => r.Key_ID === keyId);
+        if (!existing) {
+          existing = {
+            Key_ID: keyId,
+            ID_Murid: rec.idMurid,
+            Nama: rec.nama,
+            Kelas: rec.kelas,
+            Kategori: data.kategori,
+            Unit: data.unit,
+            P1: '', P2: '', P3: '', P4: '', P5: '', P6: '', P7: '', P8: '', P9: '', P10: '',
+            P11: '', P12: '', P13: '', P14: '', P15: '',
+            Jumlah_Hadir: 0,
+            Jumlah_Sesi: 0,
+            Peratus: 0,
+          };
+          db.kehadiranMurid.push(existing);
+        }
+        existing.Nama = rec.nama || existing.Nama;
+        existing.Kelas = rec.kelas || existing.Kelas;
+        existing[`P${p}`] = rec.status || '';
+        let jHadir = 0;
+        let jSesi = 0;
+        for (let k = 1; k <= 15; k++) {
+          const v = String(existing[`P${k}`] || '').toUpperCase();
+          if (v) {
+            jSesi++;
+            if (v === 'H' || v === 'W') jHadir++;
+          }
+        }
+        existing.Jumlah_Hadir = jHadir;
+        existing.Jumlah_Sesi = jSesi;
+        existing.Peratus = calcKehadiranPeratus(jHadir, minP);
+      });
+      result = { sesiId, hadir: hadirCount, jumlah: total, peratus };
+      break;
+    }
+
+    case 'deleteAttendance': {
+      const targetSesi = db.kehadiranSesi.find((s) => String(s.Sesi_ID) === String(payload.id));
+      removeByKey(db.kehadiranSesi, 'Sesi_ID', payload.id);
+      if (targetSesi) {
+        const minP = Math.max(1, Number(db.tetapan?.min_perjumpaan || 12));
+        const pKey = `P${Number(targetSesi.Perjumpaan)}`;
+        db.kehadiranMurid.forEach((row) => {
+          if (row.Unit === targetSesi.Unit) {
+            row[pKey] = '';
+            let jHadir = 0;
+            let jSesi = 0;
+            for (let k = 1; k <= 15; k++) {
+              const v = String(row[`P${k}`] || '').toUpperCase();
+              if (v) {
+                jSesi++;
+                if (v === 'H' || v === 'W') jHadir++;
+              }
+            }
+            row.Jumlah_Hadir = jHadir;
+            row.Jumlah_Sesi = jSesi;
+            row.Peratus = calcKehadiranPeratus(jHadir, minP);
+          }
+        });
+      }
+      result = { deleted: true };
+      break;
+    }
+
+    case 'saveRph': {
+      const p = Number(data.perjumpaan);
+      const rphId = data.rphId || `${slug(data.unit)}_P${p}`;
+      upsertByKey(db.rph, 'RPH_ID', {
+        RPH_ID: rphId,
+        Unit: data.unit,
+        Kategori: data.kategori || '',
+        Perjumpaan: p,
+        Tarikh: data.tarikh || '',
+        Hari: data.hari || '',
+        Masa: data.masa || '',
+        Tempat: data.tempat || '',
+        Kehadiran_Ahli: data.kehadiranAhli || '',
+        Kehadiran_Guru: data.kehadiranGuru || '',
+        Tajuk: data.tajuk || '',
+        Objektif: data.objektif || '',
+        Aktiviti: data.aktiviti || '',
+        PIKEBM: data.pikebm || 'DILAKSANAKAN',
+        Refleksi: data.refleksi || '',
+        Disediakan_Oleh: data.disediakanOleh || '',
+        Disahkan_Oleh: data.disahkanOleh || db.tetapan.pk_koku,
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      result = { rphId };
+      break;
+    }
+
+    case 'deleteRph':
+      removeByKey(db.rph, 'RPH_ID', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'saveLaporanAktiviti': {
+      const id = data.id || `LAP_${Date.now()}`;
+      upsertByKey(db.laporanAktiviti, 'ID', {
+        ID: id,
+        Unit: data.unit || '',
+        Kategori: data.kategori || '',
+        Nama_Program: data.namaProgram || '',
+        Tarikh: data.tarikh || '',
+        Masa: data.masa || '',
+        Tempat: data.tempat || '',
+        Anjuran: data.anjuran || '',
+        Peringkat: data.peringkat || 'Sekolah',
+        Bil_Murid: data.bilMurid || '',
+        Bil_Guru: data.bilGuru || '',
+        Objektif: data.objektif || '',
+        Ringkasan: data.ringkasan || '',
+        Impak: data.impak || '',
+        Gambar_JSON: JSON.stringify(data.gambarList || []),
+        PDF_URL: data.pdfUrl || '',
+        Disediakan_Oleh: data.disediakanOleh || '',
+        Status_PK: data.statusPk || 'Menunggu Semakan',
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      result = { id };
+      break;
+    }
+
+    case 'toggleSemakLaporan': {
+      const target = db.laporanAktiviti.find((l) => l.ID === payload.id);
+      if (target) {
+        target.Status_PK = payload.statusPk || 'Disemak PK Koku';
+        target.Kemaskini = now;
+      }
+      result = { id: payload.id };
+      break;
+    }
+
+    case 'deleteLaporanAktiviti':
+      removeByKey(db.laporanAktiviti, 'ID', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'savePenyertaan': {
+      const id = data.id || `CAPAI_${Date.now()}`;
+      const list = data.senaraiMurid || [];
+      upsertByKey(db.penyertaan, 'ID', {
+        ID: id,
+        Tarikh: data.tarikh || '',
+        Nama_Program: data.namaProgram || '',
+        Peringkat: data.peringkat || 'Zon / Daerah',
+        Kategori_Unit: data.kategoriUnit || '',
+        Unit: data.unit || '',
+        Anjuran: data.anjuran || '',
+        Pencapaian: data.pencapaian || 'Penyertaan',
+        Jenis: data.jenis || (list.length > 1 ? 'Kumpulan' : 'Individu'),
+        Senarai_Murid_JSON: JSON.stringify(list),
+        Bil_Murid: list.length,
+        Guru_Pengiring: data.guruPengiring || '',
+        Catatan: data.catatan || '',
+        Sumber: data.sumber || 'Manual',
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      result = { id };
+      break;
+    }
+
+    case 'deletePenyertaan':
+      removeByKey(db.penyertaan, 'ID', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'saveSwot': {
+      const id = data.id || `${slug(data.unit)}_${slug(data.fasa)}`;
+      upsertByKey(db.swot, 'ID', {
+        ID: id,
+        Unit: data.unit || '',
+        Kategori: data.kategori || '',
+        Fasa: data.fasa || '',
+        Tarikh: data.tarikh || '',
+        Kekuatan: data.kekuatan || '',
+        Kelemahan: data.kelemahan || '',
+        Peluang: data.peluang || '',
+        Ancaman: data.ancaman || '',
+        Penambahbaikan: data.penambahbaikan || '',
+        Disediakan_Oleh: data.disediakanOleh || '',
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      result = { id };
+      break;
+    }
+
+    case 'deleteSwot':
+      removeByKey(db.swot, 'ID', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'savePertandingan': {
+      const id = data.id || `TANDING_${Date.now()}`;
+      const pemenang = data.pemenang || [];
+      const totalPemenang = pemenang.reduce((sum, g) => sum + (g.murid || []).length, 0);
+      upsertByKey(db.pertandingan, 'ID', {
+        ID: id,
+        Nama_Pertandingan: data.namaPertandingan || '',
+        Tarikh: data.tarikh || '',
+        Anjuran: data.anjuran || 'Unit Kokurikulum SK Subang Jaya',
+        Kategori_Unit: data.kategoriUnit || '',
+        Unit: data.unit || '',
+        Ringkasan: data.ringkasan || '',
+        Pemenang_JSON: JSON.stringify(pemenang),
+        Jumlah_Pemenang: totalPemenang,
+        Siri_Awalan: data.siriAwalan || 'SKSJ/KOKU/2027',
+        Disediakan_Oleh: data.disediakanOleh || '',
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      result = { id, jumlahPemenang: totalPemenang };
+      break;
+    }
+
+    case 'deletePertandingan':
+      removeByKey(db.pertandingan, 'ID', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'saveAjk': {
+      const sesi = data.sesi || db.tetapan.sesi || '2027';
+      const id = data.id || `${slug(data.unit)}_AJK_${sesi}`;
+      upsertByKey(db.ajk, 'ID', {
+        ID: id,
+        Unit: data.unit || '',
+        Kategori: data.kategori || '',
+        Sesi: sesi,
+        Senarai_AJK_JSON: JSON.stringify(data.senaraiAjk || []),
+        Disediakan_Oleh: data.disediakanOleh || '',
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      result = { id };
+      break;
+    }
+
+    case 'deleteAjk':
+      removeByKey(db.ajk, 'ID', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'saveMurid': {
+      const idMurid = data.idMurid || `M${Date.now().toString().slice(-6)}`;
+      upsertByKey(db.murid, 'ID_Murid', {
+        ID_Murid: idMurid,
+        Nama: String(data.nama || '').trim().toUpperCase(),
+        Kelas: String(data.kelas || '').trim(),
+        Tahun: String(data.tahun || '').trim(),
+        Jantina: String(data.jantina || '').trim().toUpperCase(),
+        Unit_Beruniform: data.unitBeruniform || '',
+        Kelab_Persatuan: data.kelabPersatuan || '',
+        Sukan_Permainan: data.sukanPermainan || '',
+        Status: 'ACTIVE',
+      });
+      result = { idMurid };
+      break;
+    }
+
+    case 'deleteMurid':
+      removeByKey(db.murid, 'ID_Murid', payload.id);
+      result = { deleted: true };
+      break;
+
+    case 'importMuridBulk': {
+      const rows = payload.rows || [];
+      const base = Date.now().toString().slice(-5);
+      rows.forEach((r, idx) => {
+        if (!r.nama) return;
+        db.murid.push({
+          ID_Murid: r.idMurid || `M${base}_${idx + 1}`,
+          Nama: String(r.nama).trim().toUpperCase(),
+          Kelas: String(r.kelas || '').trim(),
+          Tahun: String(r.tahun || '').trim(),
+          Jantina: String(r.jantina || '').trim().toUpperCase(),
+          Unit_Beruniform: r.unitBeruniform || '',
+          Kelab_Persatuan: r.kelabPersatuan || '',
+          Sukan_Permainan: r.sukanPermainan || '',
+          Status: 'ACTIVE',
+        });
+      });
+      result = { imported: rows.length };
+      break;
+    }
+
+    case 'saveTetapan': {
+      Object.keys(data || {}).forEach((k) => {
+        db.tetapan[k] = typeof data[k] === 'object' ? JSON.stringify(data[k]) : String(data[k]);
+      });
+      result = { updated: true };
+      break;
+    }
+
+    default:
+      throw new Error(`Tindakan demo tidak dikenali: ${action}`);
+  }
+
+  saveDemoDb(db);
+  return { ok: true, result, timestamp: now, data: db };
+}

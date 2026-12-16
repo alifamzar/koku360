@@ -1,0 +1,209 @@
+import * as XLSX from 'xlsx';
+import { SCHOOL_INFO, calcKehadiranPeratus, formatTarikhDMY, getUnitMeta } from '../data/sksjData';
+import { prepareIframeDownloadPopup, triggerBlobDownload } from './downloadHelper';
+
+function sanitizeSheetName(title, fallback = 'Data') {
+  let clean = String(title || '').replace(/[\\/?*[\]:]+/g, ' ').trim();
+  if (clean.length > 31) {
+    const meta = getUnitMeta(title);
+    if (meta?.singkatan && meta.singkatan.length <= 31) {
+      clean = meta.singkatan;
+    } else {
+      clean = clean.slice(0, 31).trim();
+    }
+  }
+  return clean || fallback;
+}
+
+function buildAutoSizedSheet(rows) {
+  const ws = XLSX.utils.json_to_sheet(rows);
+  if (rows.length > 0) {
+    const keys = Object.keys(rows[0]);
+    ws['!cols'] = keys.map((k) => {
+      let maxLen = String(k).length;
+      for (let i = 0; i < rows.length; i++) {
+        const val = rows[i][k];
+        if (val !== null && val !== undefined) {
+          const len = String(val).length;
+          if (len > maxLen) maxLen = len;
+        }
+      }
+      return { wch: Math.min(48, Math.max(6, maxLen + 3)) };
+    });
+  }
+  return ws;
+}
+
+function saveWorkbook(wb, filename) {
+  const popup = prepareIframeDownloadPopup();
+  const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBlobDownload(blob, filename, { extension: '.xlsx', existingPopup: popup });
+}
+
+export function exportStudentsExcel(filename, students) {
+  const rows = students.map((m, idx) => ({
+    Bil: idx + 1,
+    ID_Murid: m.ID_Murid || '',
+    Nama: m.Nama || '',
+    Kelas: m.Kelas || '',
+    Tahun: m.Tahun || '',
+    Jantina: m.Jantina || '',
+    Unit_Beruniform: m.Unit_Beruniform || '',
+    Kelab_Persatuan: m.Kelab_Persatuan || '',
+    Sukan_Permainan: m.Sukan_Permainan || '',
+  }));
+  const ws = buildAutoSizedSheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Senarai_Murid');
+  saveWorkbook(wb, filename);
+}
+
+export function exportAttendanceExcel(
+  filename,
+  matrixRows,
+  sheetTitle = 'Kehadiran',
+  minPerjumpaan = SCHOOL_INFO.minPerjumpaan
+) {
+  const minP = Math.max(1, Number(minPerjumpaan) || SCHOOL_INFO.minPerjumpaan || 12);
+  const rows = matrixRows.map((r, idx) => {
+    const obj = {
+      Bil: idx + 1,
+      Nama: r.Nama || '',
+      Kelas: r.Kelas || '',
+      Unit: r.Unit || '',
+    };
+    let hadirFromCols = 0;
+    let hasCols = false;
+    for (let p = 1; p <= 15; p++) {
+      const key = `P${p}`;
+      if (Object.prototype.hasOwnProperty.call(r, key)) hasCols = true;
+      const val = r[key] || '';
+      obj[key] = val;
+      const norm = String(val).trim().toUpperCase();
+      if (norm === 'H' || norm === 'W') hadirFromCols++;
+    }
+    const hadir = hasCols ? hadirFromCols : Math.max(0, Number(r.Jumlah_Hadir ?? 0));
+    obj.Jumlah_Hadir = hadir;
+    obj.Sasaran_Min = minP;
+    obj['Peratus_Kehadiran (%)'] = calcKehadiranPeratus(hadir, minP);
+    return obj;
+  });
+  const ws = buildAutoSizedSheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(sheetTitle, 'Kehadiran'));
+  saveWorkbook(wb, filename);
+}
+
+export function exportAttendanceFullYearExcel(
+  filename,
+  unitsList,
+  allMatrixRows,
+  allSessions,
+  minPerjumpaan = SCHOOL_INFO.minPerjumpaan
+) {
+  const minP = Math.max(1, Number(minPerjumpaan) || SCHOOL_INFO.minPerjumpaan || 12);
+  const wb = XLSX.utils.book_new();
+
+  // Helaian 1: Rumusan Kelengkapan Semua Unit
+  const summaryRows = unitsList.map((u, idx) => {
+    const unitSessions = allSessions.filter((s) => s.Unit === u.nama);
+    const unitMatrix = allMatrixRows.filter((r) => r.Unit === u.nama);
+    const avgPct =
+      unitSessions.length > 0
+        ? Math.round(
+            (unitSessions.reduce((acc, s) => acc + Number(s.Peratus || 0), 0) / unitSessions.length) * 10
+          ) / 10
+        : 0;
+    return {
+      Bil: idx + 1,
+      Kategori: u.kategori,
+      Unit: u.nama,
+      Bil_Ahli: unitMatrix.length,
+      Bil_Perjumpaan: unitSessions.length,
+      [`Status_Min_${minP}`]: unitSessions.length >= minP ? 'LENGKAP' : `KURANG (${unitSessions.length}/${minP})`,
+      Purata_Kehadiran_Pct: avgPct,
+    };
+  });
+  XLSX.utils.book_append_sheet(wb, buildAutoSizedSheet(summaryRows), 'Rumusan_Tahunan');
+
+  // Helaian 2: Semua Rekod Matriks Murid
+  const detailRows = allMatrixRows.map((r, idx) => {
+    const obj = {
+      Bil: idx + 1,
+      Kategori: r.Kategori || '',
+      Unit: r.Unit || '',
+      Nama: r.Nama || '',
+      Kelas: r.Kelas || '',
+    };
+    let hadirFromCols = 0;
+    let hasCols = false;
+    for (let p = 1; p <= 15; p++) {
+      const key = `P${p}`;
+      if (Object.prototype.hasOwnProperty.call(r, key)) hasCols = true;
+      const val = r[key] || '';
+      obj[key] = val;
+      const norm = String(val).trim().toUpperCase();
+      if (norm === 'H' || norm === 'W') hadirFromCols++;
+    }
+    const hadir = hasCols ? hadirFromCols : Math.max(0, Number(r.Jumlah_Hadir ?? 0));
+    obj.Jumlah_Hadir = hadir;
+    obj.Sasaran_Min = minP;
+    obj['Peratus_Kehadiran (%)'] = calcKehadiranPeratus(hadir, minP);
+    return obj;
+  });
+  XLSX.utils.book_append_sheet(wb, buildAutoSizedSheet(detailRows), 'Matriks_Semua_Unit');
+
+  saveWorkbook(wb, filename);
+}
+
+export function exportPenyertaanExcel(filename, records) {
+  const flatRows = [];
+  let bil = 1;
+  records.forEach((rec) => {
+    let murid = [];
+    try {
+      murid = JSON.parse(rec.Senarai_Murid_JSON || '[]');
+    } catch {}
+    const tarikh = formatTarikhDMY(rec.Tarikh) || rec.Tarikh || '';
+    if (murid.length === 0) {
+      flatRows.push({
+        Bil: bil++,
+        Tarikh: tarikh,
+        Program: rec.Nama_Program || '',
+        Anjuran: rec.Anjuran || '',
+        Peringkat: rec.Peringkat || '',
+        Jenis: rec.Jenis || 'Individu',
+        Unit: rec.Unit || '',
+        Pencapaian: rec.Pencapaian || '',
+        Nama_Murid: '-',
+        Kelas: '-',
+        Guru_Pengiring: rec.Guru_Pengiring || '',
+        Catatan: rec.Catatan || '',
+      });
+    } else {
+      murid.forEach((m) => {
+        flatRows.push({
+          Bil: bil++,
+          Tarikh: tarikh,
+          Program: rec.Nama_Program || '',
+          Anjuran: rec.Anjuran || '',
+          Peringkat: rec.Peringkat || '',
+          Jenis: rec.Jenis || (murid.length > 1 ? 'Kumpulan' : 'Individu'),
+          Unit: m.unit || rec.Unit || '',
+          Pencapaian: rec.Pencapaian || '',
+          Nama_Murid: m.nama || '',
+          Kelas: m.kelas || '',
+          Guru_Pengiring: rec.Guru_Pengiring || '',
+          Catatan: rec.Catatan || '',
+        });
+      });
+    }
+  });
+  const ws = buildAutoSizedSheet(flatRows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Penyertaan_PAJSK');
+  saveWorkbook(wb, filename);
+}
