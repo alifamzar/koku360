@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -110,6 +110,7 @@ export default function KehadiranPage({
   const [loadingUnit, setLoadingUnit] = useState(false);
   const [unitError, setUnitError] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     if (initialUnit) {
@@ -137,10 +138,12 @@ export default function KehadiranPage({
 
   const loadUnitDetail = useCallback(
     async (unitName, fresh = false) => {
+      const seq = ++fetchSeqRef.current;
       setLoadingUnit(true);
       setUnitError('');
       try {
         const data = await fetchUnitAttendance(unitName, fresh, db);
+        if (seq !== fetchSeqRef.current) return; // Abaikan respons lama jika guru cepat tukar unit lain
         setUnitDetail(data);
         const executed = (data?.sessions || [])
           .map((s) => Number(s.Perjumpaan))
@@ -148,9 +151,10 @@ export default function KehadiranPage({
           .sort((a, b) => b - a);
         setSelectedP(executed[0] || 1);
       } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
         setUnitError(err?.message || 'Gagal memuatkan data kehadiran unit.');
       } finally {
-        setLoadingUnit(false);
+        if (seq === fetchSeqRef.current) setLoadingUnit(false);
       }
     },
     [db]
@@ -288,12 +292,14 @@ export default function KehadiranPage({
             {
               id: 'rekod',
               label: 'Rekod Kehadiran',
+              mobileLabel: 'Rekod',
               meta: `${sessions.length} sesi`,
               icon: Table2,
             },
             {
               id: 'takwim',
               label: 'Takwim Perjumpaan',
+              mobileLabel: 'Takwim',
               meta: `P1–P${maxP}`,
               icon: CalendarDays,
             },
@@ -307,14 +313,15 @@ export default function KehadiranPage({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveView(tab.id)}
-                className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                className={`px-3 py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
                   active
                     ? 'bg-[#a91d26] text-white shadow-xs'
                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{tab.label}</span>
+                <span className="sm:hidden">{tab.mobileLabel}</span>
+                <span className="hidden sm:inline">{tab.label}</span>
                 <span
                   className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
                     active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
