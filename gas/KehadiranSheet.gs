@@ -446,14 +446,20 @@ function buildUnitSheet_(ss, unit) {
   var existingTeachers = sheet.getRange(ROW_TEACHER_START, 3, MAX_TEACHERS, 17).getValues();
   var existingMeta = sheet.getRange(ROW_META_TEMPAT, COL_P_START, 2, 15).getValues();
 
-  // Bersihkan format & merge lama tanpa hilangkan data sebenar
+  // Nyahbeku dahulu & bersihkan format/merge lama tanpa hilangkan data sebenar
+  sheet.setFrozenRows(0);
+  sheet.setFrozenColumns(0);
   sheet.getRange(1, 1, ROW_META_MASA + 2, 21).breakApart().clearFormat().clearDataValidations();
   sheet.clearConditionalFormatRules();
 
-  // --- ROW 1: BANNER TAJUK SKSJ ---
-  sheet.getRange('A1:S1').merge()
-    .setValue('REKOD KEHADIRAN KOKURIKULUM · ' + unit.nama.toUpperCase() + ' · SESI ' + SESI_AKTIF)
-    .setBackground('#141c2b').setFontColor('#ffffff').setFontWeight('bold').setFontSize(12.5)
+  // --- ROW 1: BANNER TAJUK SKSJ (dipisahkan tepat pada sempadan beku D|E) ---
+  sheet.getRange('A1:D1').merge()
+    .setValue(unit.nama.toUpperCase())
+    .setBackground('#141c2b').setFontColor('#ffffff').setFontWeight('bold').setFontSize(12)
+    .setVerticalAlignment('middle').setHorizontalAlignment('left');
+  sheet.getRange('E1:S1').merge()
+    .setValue('REKOD KEHADIRAN KOKURIKULUM · SK SUBANG JAYA · SESI ' + SESI_AKTIF)
+    .setBackground('#141c2b').setFontColor('#e2e8f0').setFontWeight('bold').setFontSize(10.5)
     .setVerticalAlignment('middle').setHorizontalAlignment('left');
   sheet.getRange('T1:U1').merge()
     .setValue(unit.kategori.toUpperCase())
@@ -461,13 +467,14 @@ function buildUnitSheet_(ss, unit) {
     .setVerticalAlignment('middle').setHorizontalAlignment('center');
   sheet.setRowHeight(1, 36);
 
-  // --- ROW 2: BAR KPI RINGKAS UNIT (FORMULA LIVE) ---
+  // --- ROW 2: BAR KPI RINGKAS UNIT (FORMULA LIVE — patuh sempadan beku D|E) ---
   sheet.getRange('A2:U2').setBackground('#f8fafc').setVerticalAlignment('middle').setFontSize(9.5);
   sheet.getRange('A2:B2').merge().setValue('JUMLAH AHLI:').setFontWeight('bold').setFontColor('#475569').setHorizontalAlignment('right');
   sheet.getRange('C2').setFormula('=COUNTA(C7:C136) & " orang"').setFontWeight('bold').setFontColor('#0f172a').setHorizontalAlignment('left');
-  sheet.getRange('D2:F2').merge().setValue('SESI DILAKSANA:').setFontWeight('bold').setFontColor('#475569').setHorizontalAlignment('right');
-  sheet.getRange('G2:H2').merge().setFormula('=COUNTIF(E137:S137,">0") & " / ' + MIN_PERJUMPAAN + '"').setFontWeight('bold').setFontColor(unit.color).setHorizontalAlignment('left');
-  sheet.getRange('I2:L2').merge().setValue('PURATA KEHADIRAN:').setFontWeight('bold').setFontColor('#475569').setHorizontalAlignment('right');
+  sheet.getRange('D2').setFormula('=COUNTIF(E137:S137,">0") & "/' + MIN_PERJUMPAAN + ' sesi"').setFontWeight('bold').setFontColor(unit.color).setHorizontalAlignment('center');
+  sheet.getRange('E2:G2').merge().setValue('SESI DILAKSANA:').setFontWeight('bold').setFontColor('#475569').setHorizontalAlignment('right');
+  sheet.getRange('H2:I2').merge().setFormula('=COUNTIF(E137:S137,">0") & " / ' + MIN_PERJUMPAAN + '"').setFontWeight('bold').setFontColor(unit.color).setHorizontalAlignment('left');
+  sheet.getRange('J2:L2').merge().setValue('PURATA KEHADIRAN:').setFontWeight('bold').setFontColor('#475569').setHorizontalAlignment('right');
   sheet.getRange('M2:N2').merge().setFormula('=IFERROR(AVERAGEIF(E138:S138,">0"),0)').setNumberFormat('0.0%').setFontWeight('bold').setFontColor('#047857').setHorizontalAlignment('left');
   sheet.getRange('O2:R2').merge().setValue('GURU PENASIHAT:').setFontWeight('bold').setFontColor('#475569').setHorizontalAlignment('right');
   sheet.getRange('S2:U2').merge().setFormula('=COUNTA(C141:C152) & " orang"').setFontWeight('bold').setFontColor('#0f172a').setHorizontalAlignment('left');
