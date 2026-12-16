@@ -17,7 +17,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { fetchBootstrap, postAction } from './services/api';
+import { fetchBootstrap, isLiveMode, postAction } from './services/api';
 import {
   getMyUnits,
   isAdminUnlocked,
@@ -84,7 +84,7 @@ export default function App() {
   const [focusedUnit, setFocusedUnit] = useState('');
   const [myUnits] = useState(() => getMyUnits());
   const [db, setDb] = useState(null);
-  const [mode, setMode] = useState('demo');
+  const [mode, setMode] = useState(() => (isLiveMode() ? 'connecting' : 'demo'));
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState(null);
@@ -271,18 +271,38 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigate('tetapan')}
-          title={mode === 'live' ? 'Tetapan sambungan' : 'Mod Demo Tempatan · Klik untuk Tetapan'}
-          aria-label={mode === 'live' ? 'Status sambungan aktif' : 'Mod Demo Tempatan'}
+          title={
+            loading || mode === 'connecting'
+              ? 'Sedang memuatkan data daripada Google Sheets...'
+              : mode === 'live'
+                ? 'Tersambung ke Google Sheets · Klik untuk Tetapan'
+                : 'Mod Demo · Klik untuk Tetapan'
+          }
+          aria-label={
+            loading || mode === 'connecting'
+              ? 'Memuatkan data'
+              : mode === 'live'
+                ? 'Status sambungan aktif'
+                : 'Mod Demo'
+          }
           className="flex items-center gap-2 text-[11.5px] font-medium text-slate-300 hover:text-white cursor-pointer min-w-0 py-1"
         >
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-              mode === 'live'
-                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
-                : 'bg-[#f2c14e]'
+              loading || mode === 'connecting'
+                ? 'bg-sky-400 animate-pulse shadow-[0_0_8px_rgba(56,189,248,0.75)]'
+                : mode === 'live'
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                  : 'bg-[#f2c14e]'
             }`}
           />
-          {mode !== 'live' && <span className="truncate">Mod Demo Tempatan</span>}
+          <span className="truncate">
+            {loading || mode === 'connecting'
+              ? 'Memuatkan data...'
+              : mode === 'live'
+                ? 'Tersambung'
+                : 'Mod Demo'}
+          </span>
         </button>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -290,7 +310,8 @@ export default function App() {
             type="button"
             onClick={() => loadData(true)}
             disabled={refreshing}
-            title="Segerak data terkini"
+            title="Refresh data terkini"
+            aria-label="Refresh data terkini"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -468,11 +489,11 @@ export default function App() {
         })}
       </nav>
 
-      {/* Clean Toast Notification */}
+      {/* Clean Toast Notification (z-40 supaya TIDAK menutupi modal z-[60] atau ConfirmDialog z-[70]) */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-5 inset-x-4 sm:inset-x-auto sm:right-5 z-50 sm:max-w-sm">
+        <div className="fixed bottom-20 lg:bottom-5 inset-x-4 sm:inset-x-auto sm:right-5 z-40 sm:max-w-sm pointer-events-none">
           <div
-            className={`px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center gap-2.5 ${
+            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center gap-2.5 ${
               toast.type === 'error'
                 ? 'bg-[#7a1219] text-white border-[#a91d26]'
                 : toast.type === 'info'

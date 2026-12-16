@@ -31,12 +31,35 @@ import { exportAttendanceExcel } from '../utils/exportExcel';
 
 const PAGE_SIZE = 50;
 
+// Label ringkas khas untuk 16 butang pantas unit kokurikulum
+const UNIT_SHORT_BUTTON_LABEL = {
+  BSMM: 'BSMM',
+  PENGAKAP: 'Pengakap',
+  TKRS: 'TKRS',
+  PPIM: 'PPIM',
+  PPT: 'PPT',
+  BM: 'BM',
+  BI: 'BI',
+  PAI: 'PAI',
+  STEM: 'STEM',
+  KPJ: 'KPJ',
+  KERJAYA: 'Kerjaya',
+  OLAHRAGA: 'Olahraga',
+  BOLASEPAK: 'Bola Sepak',
+  BOLAJARING: 'Bola Jaring',
+  BADMINTON: 'Badminton',
+  CATUR: 'Catur',
+};
+
 function getCategoryVisual(kategori) {
   if (kategori === 'Unit Beruniform') {
     return {
       icon: Shield,
       tile: 'bg-indigo-50 text-indigo-700 border-indigo-100',
       badge: 'bg-indigo-50 text-indigo-700',
+      activeBtn: 'bg-indigo-700 border-indigo-700 text-white shadow-xs',
+      idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60',
+      catDot: 'bg-indigo-600',
     };
   }
   if (kategori === 'Kelab & Persatuan') {
@@ -44,12 +67,18 @@ function getCategoryVisual(kategori) {
       icon: BookOpen,
       tile: 'bg-blue-50 text-blue-700 border-blue-100',
       badge: 'bg-blue-50 text-blue-700',
+      activeBtn: 'bg-blue-700 border-blue-700 text-white shadow-xs',
+      idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60',
+      catDot: 'bg-blue-600',
     };
   }
   return {
     icon: Trophy,
     tile: 'bg-[#fdf2f3] text-[#a91d26] border-[#f5cfd3]',
     badge: 'bg-[#fdf2f3] text-[#a91d26]',
+    activeBtn: 'bg-[#a91d26] border-[#a91d26] text-white shadow-xs',
+    idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-[#e8b4b8] hover:bg-[#fdf2f3]/70',
+    catDot: 'bg-[#a91d26]',
   };
 }
 
@@ -80,7 +109,7 @@ export default function KehadiranPage({
   const [unitDetail, setUnitDetail] = useState(null);
   const [loadingUnit, setLoadingUnit] = useState(false);
   const [unitError, setUnitError] = useState('');
-  const [syncingAll, setSyncingAll] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
 
   useEffect(() => {
     if (initialUnit) {
@@ -96,6 +125,16 @@ export default function KehadiranPage({
   const catVisual = getCategoryVisual(unitMeta.kategori);
   const CatIcon = catVisual.icon;
 
+  // Kiraan sesi setiap unit untuk penunjuk kecil pada 16 butang unit
+  const unitSessionCounts = useMemo(() => {
+    const map = {};
+    (db.kehadiranSesi || []).forEach((s) => {
+      if (!s.Unit) return;
+      map[s.Unit] = (map[s.Unit] || 0) + 1;
+    });
+    return map;
+  }, [db.kehadiranSesi]);
+
   const loadUnitDetail = useCallback(
     async (unitName, fresh = false) => {
       setLoadingUnit(true);
@@ -103,7 +142,6 @@ export default function KehadiranPage({
       try {
         const data = await fetchUnitAttendance(unitName, fresh, db);
         setUnitDetail(data);
-        // Auto-pilih perjumpaan terkini yang sudah direkod (atau P1 jika belum ada)
         const executed = (data?.sessions || [])
           .map((s) => Number(s.Perjumpaan))
           .filter((n) => n >= 1 && n <= 15)
@@ -126,16 +164,16 @@ export default function KehadiranPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUnit]);
 
-  const handleManualSync = async () => {
-    setSyncingAll(true);
+  const handleManualRefresh = async () => {
+    setRefreshingAll(true);
     try {
       await loadUnitDetail(selectedUnit, true);
       if (onReload) await onReload(true);
-      showToast?.(`Data kehadiran ${selectedUnit} telah disegerakkan daripada Google Sheets.`, 'success');
+      showToast?.(`Data kehadiran ${selectedUnit} telah dikemas kini.`, 'success');
     } catch (err) {
-      showToast?.(err?.message || 'Gagal menyegerak data kehadiran.', 'error');
+      showToast?.(err?.message || 'Gagal mengemas kini data kehadiran.', 'error');
     } finally {
-      setSyncingAll(false);
+      setRefreshingAll(false);
     }
   };
 
@@ -207,12 +245,6 @@ export default function KehadiranPage({
   const activeSession = sessionMap[selectedP] || null;
   const activeTakwim = unitTakwimRows[selectedP] || null;
 
-  const avgAttendancePct = useMemo(() => {
-    if (sessions.length === 0) return null;
-    const sum = sessions.reduce((acc, s) => acc + Number(s.Peratus || 0), 0);
-    return (sum / sessions.length).toFixed(1);
-  }, [sessions]);
-
   const filteredMatrix = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return matrix;
@@ -243,16 +275,28 @@ export default function KehadiranPage({
 
   return (
     <div className="space-y-5">
-      {/* Header Row & Sub-View Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="k-eyebrow">Pengurusan Mingguan · Mod View &amp; Google Sheets</div>
-        </div>
+      {/* Eyebrow & Clear 2-Tab Navigation Strip */}
+      <div className="space-y-3">
+        <div className="k-eyebrow">Pengurusan Mingguan · Mod View &amp; Google Sheets</div>
 
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 self-start sm:self-auto shadow-2xs">
+        <div
+          role="tablist"
+          aria-label="Paparan Kehadiran"
+          className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs max-w-lg"
+        >
           {[
-            { id: 'rekod', label: 'Rekod Kehadiran', icon: Table2 },
-            { id: 'takwim', label: 'Takwim Perjumpaan', icon: CalendarDays },
+            {
+              id: 'rekod',
+              label: 'Rekod Kehadiran',
+              meta: `${sessions.length} sesi`,
+              icon: Table2,
+            },
+            {
+              id: 'takwim',
+              label: 'Takwim Perjumpaan',
+              meta: `P1–P${maxP}`,
+              icon: CalendarDays,
+            },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeView === tab.id;
@@ -260,15 +304,24 @@ export default function KehadiranPage({
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setActiveView(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
                   active
                     ? 'bg-[#a91d26] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-950'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+                <span
+                  className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {tab.meta}
+                </span>
               </button>
             );
           })}
@@ -302,8 +355,9 @@ export default function KehadiranPage({
         </section>
       )}
 
-      {/* Main Unit Selection & Google Sheets Action Card */}
+      {/* 16-Unit Quick Picker Card + Dropdown + Google Sheets CTA */}
       <section className="k-card p-5 sm:p-6 space-y-4">
+        {/* Selected Unit Header, Dropdown & Action Buttons */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5 min-w-0">
             <span
@@ -319,7 +373,7 @@ export default function KehadiranPage({
                 {isExternalConnected && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
                     <CheckCircle2 className="w-3 h-3" />
-                    Segerak Google Sheets
+                    Google Sheets Aktif
                   </span>
                 )}
               </div>
@@ -369,17 +423,66 @@ export default function KehadiranPage({
 
             <button
               type="button"
-              onClick={handleManualSync}
-              disabled={syncingAll || loadingUnit}
+              onClick={handleManualRefresh}
+              disabled={refreshingAll || loadingUnit}
               className="k-btn-secondary text-xs py-2.5 px-3.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingAll || loadingUnit ? 'animate-spin' : ''}`} />
-              <span>Segerak</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingAll || loadingUnit ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
             </button>
           </div>
         </div>
 
-        {/* 4 Compact Unit KPI Tiles */}
+        {/* 16 Unit Quick Buttons Grouped by Category */}
+        <div className="pt-4 border-t border-slate-100 space-y-2.5">
+          {CATEGORIES.map((cat) => {
+            const cStyle = getCategoryVisual(cat.id);
+            const catUnits = UNITS.filter((u) => u.kategori === cat.id);
+            return (
+              <div key={cat.id} className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5">
+                <div className="flex items-center gap-1.5 w-36 shrink-0">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${cStyle.catDot}`} />
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    {cat.label}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                  {catUnits.map((u) => {
+                    const isSelected = selectedUnit === u.nama;
+                    const count = unitSessionCounts[u.nama] || 0;
+                    const shortLbl = UNIT_SHORT_BUTTON_LABEL[u.id] || u.singkatan;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        title={u.nama}
+                        onClick={() => setSelectedUnit(u.nama)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                          isSelected ? cStyle.activeBtn : cStyle.idleBtn
+                        }`}
+                      >
+                        <span>{shortLbl}</span>
+                        {count > 0 && (
+                          <span
+                            className={`text-[10px] font-bold tabular-nums px-1.5 py-0.2 rounded-full ${
+                              isSelected
+                                ? 'bg-white/25 text-white'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 4 Compact Unit KPI Tiles (Jumlah Sahaja — Tiada %) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-100">
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
             <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
@@ -402,10 +505,20 @@ export default function KehadiranPage({
 
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
             <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Purata Hadir
+              Hadir Sesi P{selectedP}
             </div>
             <div className="text-xl font-display font-extrabold text-emerald-700 tabular-nums mt-1">
-              {avgAttendancePct !== null ? `${avgAttendancePct}%` : '—'}
+              {activeSession ? (
+                <>
+                  {activeSession.Hadir_Murid}
+                  <span className="text-xs font-semibold text-slate-400">
+                    {' '}
+                    / {activeSession.Jumlah_Murid}
+                  </span>
+                </>
+              ) : (
+                '—'
+              )}
             </div>
           </div>
 
@@ -438,7 +551,7 @@ export default function KehadiranPage({
                   Ringkasan Perjumpaan (P1–P{maxP})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pilih nombor perjumpaan untuk menyemak butiran kehadiran murid &amp; guru penasihat.
+                  Pilih nombor perjumpaan untuk menyemak jumlah kehadiran murid &amp; guru penasihat.
                 </p>
               </div>
               {loadingUnit && (
@@ -474,14 +587,14 @@ export default function KehadiranPage({
                         isSelected ? 'text-rose-100' : rec ? 'text-emerald-700' : 'text-slate-400'
                       }`}
                     >
-                      {shortDateDDMM(tkDate) || (rec ? `${rec.Peratus}%` : '—')}
+                      {shortDateDDMM(tkDate) || (rec ? `${rec.Hadir_Murid}/${rec.Jumlah_Murid}` : '—')}
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Active Session Detail Strip */}
+            {/* Active Session Detail Strip (Jumlah Kehadiran Sahaja) */}
             {activeSession ? (
               <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -490,35 +603,32 @@ export default function KehadiranPage({
                       Perjumpaan {activeSession.Perjumpaan}
                     </span>
                     <span className="text-xs font-semibold text-slate-800">
-                      {activeSession.Tarikh ? `${formatTarikhDMY(activeSession.Tarikh)}${activeSession.Hari ? ` (${activeSession.Hari})` : ''}` : 'Tarikh belum diisi dalam Takwim'}
+                      {activeSession.Tarikh
+                        ? `${formatTarikhDMY(activeSession.Tarikh)}${activeSession.Hari ? ` (${activeSession.Hari})` : ''}`
+                        : 'Tarikh belum diisi dalam Takwim'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
                     <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 font-bold text-emerald-800">
-                      Murid: {activeSession.Hadir_Murid}/{activeSession.Jumlah_Murid} ({activeSession.Peratus}%)
+                      Murid Hadir: {activeSession.Hadir_Murid}/{activeSession.Jumlah_Murid}
                     </span>
                     {activeSession.Jumlah_Guru && (
                       <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                        Guru: {activeSession.Jumlah_Guru}
+                        Guru Hadir: {activeSession.Jumlah_Guru}
                       </span>
                     )}
                   </div>
                 </div>
 
-                {(activeTakwim?.catatan || activeSession.Tempat || activeSession.Guru_Hadir) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 pt-2 border-t border-emerald-200/60">
+                {(activeTakwim?.catatan || activeSession.Guru_Hadir) && (
+                  <div className="space-y-1 text-xs text-slate-600 pt-2 border-t border-emerald-200/60">
                     {activeTakwim?.catatan && (
                       <div>
                         <span className="font-semibold text-slate-700">Takwim:</span> {activeTakwim.catatan}
                       </div>
                     )}
-                    {activeSession.Tempat && (
-                      <div>
-                        <span className="font-semibold text-slate-700">Tempat:</span> {activeSession.Tempat}
-                      </div>
-                    )}
                     {activeSession.Guru_Hadir && (
-                      <div className="sm:col-span-3">
+                      <div>
                         <span className="font-semibold text-slate-700">Guru Hadir:</span> {activeSession.Guru_Hadir}
                       </div>
                     )}
@@ -549,7 +659,7 @@ export default function KehadiranPage({
             )}
           </section>
 
-          {/* Student Attendance View-Only Table */}
+          {/* Student Attendance View-Only Table (Tiada Kolum % PAJSK — Jumlah Hadir Sahaja) */}
           <section className="k-card overflow-hidden">
             <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -624,15 +734,15 @@ export default function KehadiranPage({
                           </th>
                         ))
                       )}
-                      <th className="py-3 px-2.5 text-center font-semibold whitespace-nowrap">Hadir</th>
-                      <th className="py-3 px-3 sm:px-4 text-right font-semibold whitespace-nowrap">% PAJSK</th>
+                      <th className="py-3 px-3 sm:px-4 text-right font-semibold whitespace-nowrap">
+                        Jumlah Hadir
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {pagedMatrix.map((row, idx) => {
                       const rowNum = (safePage - 1) * PAGE_SIZE + idx + 1;
                       const st = String(row[`P${selectedP}`] || '').toUpperCase();
-                      const pct = Number(row.Peratus || 0);
                       return (
                         <tr key={row.Key_ID || row.ID_Murid || rowNum} className="hover:bg-slate-50/70">
                           <td className="py-2.5 px-3 sm:px-4 text-slate-400 tabular-nums">{rowNum}</td>
@@ -680,21 +790,9 @@ export default function KehadiranPage({
                             })
                           )}
 
-                          <td className="py-2.5 px-2.5 text-center font-semibold text-slate-800 tabular-nums whitespace-nowrap">
-                            {row.Jumlah_Hadir || 0}/{row.Jumlah_Sesi || 0}
-                          </td>
-                          <td className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap">
-                            <span
-                              className={`font-bold tabular-nums ${
-                                pct >= 80
-                                  ? 'text-emerald-700'
-                                  : pct > 0 && pct < 50
-                                    ? 'text-[#a91d26]'
-                                    : 'text-slate-700'
-                              }`}
-                            >
-                              {pct}%
-                            </span>
+                          <td className="py-2.5 px-3 sm:px-4 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                            {row.Jumlah_Hadir || 0}
+                            <span className="text-slate-400 font-normal">/{row.Jumlah_Sesi || 0}</span>
                           </td>
                         </tr>
                       );
@@ -865,7 +963,7 @@ export default function KehadiranPage({
                   <th className="py-3 px-3 text-left font-semibold">Catatan / Aktiviti</th>
                   {takwimCat === unitMeta.kategori && (
                     <th className="py-3 px-4 text-right font-semibold whitespace-nowrap">
-                      Status ({unitMeta.singkatan})
+                      Status ({UNIT_SHORT_BUTTON_LABEL[unitMeta.id] || unitMeta.singkatan})
                     </th>
                   )}
                 </tr>
@@ -896,7 +994,7 @@ export default function KehadiranPage({
                           {unitRec ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[11px] tabular-nums">
                               <CheckCircle2 className="w-3 h-3" />
-                              {unitRec.Hadir_Murid}/{unitRec.Jumlah_Murid} ({unitRec.Peratus}%)
+                              {unitRec.Hadir_Murid}/{unitRec.Jumlah_Murid} hadir
                             </span>
                           ) : (
                             <span className="text-slate-400 text-[11px]">Belum direkod</span>

@@ -116,14 +116,14 @@ export default function FailDigitalPage() {
       {/* Filter Bar Card */}
       <section className="k-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-3">
-          {/* Year Switcher */}
-          <div className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-slate-200 bg-slate-50/80 p-0.5">
+          {/* Year Switcher — grid 2x2 pada telefon kecil (360px) supaya tiada teks terpotong */}
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-xl border border-slate-200 bg-slate-50/80 p-0.5 gap-0.5 sm:gap-0">
             {DRIVE_YEARS.map((yr) => (
               <button
                 key={yr}
                 type="button"
                 onClick={() => setSelectedYear(yr)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer tabular-nums ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-center whitespace-nowrap transition cursor-pointer tabular-nums ${
                   selectedYear === yr
                     ? 'bg-[#a91d26] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-950'

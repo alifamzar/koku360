@@ -1342,7 +1342,7 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
       )}
 
       {pasteRankIdx !== null && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden">
             <div className="px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between">
               <h3 className="font-semibold text-sm text-zinc-950">

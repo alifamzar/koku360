@@ -575,7 +575,7 @@ export default function TetapanPage({
                       setAdminPin(e.target.value);
                       if (adminError) setAdminError('');
                     }}
-                    placeholder="Masukkan kata laluan Admin"
+                    placeholder="Kata laluan Admin"
                     className={`k-input pl-10 pr-10 py-2.5 text-center text-sm font-semibold tracking-wider ${
                       adminError ? 'border-[#a91d26] ring-2 ring-[#a91d26]/10' : ''
                     }`}
@@ -1341,7 +1341,7 @@ export default function TetapanPage({
       {/* Add/Edit Student Modal (Admin Only) */}
       {showAddModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
           onClick={() => !savingStudent && setShowAddModal(false)}
         >
           <form
