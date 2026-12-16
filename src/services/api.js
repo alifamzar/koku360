@@ -1,4 +1,10 @@
-import { getGasUrl } from '../config/appConfig';
+import {
+  ADMIN_PASSCODE,
+  PORTAL_PASSCODE,
+  getGasUrl,
+  getSessionAdminPasscode,
+  getSessionPortalPasscode,
+} from '../config/appConfig';
 import { buildDemoSeedData, calcKehadiranPeratus } from '../data/sksjData';
 
 const DEMO_DB_KEY = 'koku360_demo_db_v2';
@@ -75,6 +81,91 @@ export async function fetchBootstrap(fresh = false) {
 }
 
 /**
+ * Muat turun matriks kehadiran 1 unit sahaja secara on-demand (Mod Hybrid View-Only).
+ * Jika pelayan GAS lama belum dikemas kini, jatuh balik secara automatik kepada data bootstrap.
+ */
+export async function fetchUnitAttendance(unitName, fresh = false, fallbackDb = null) {
+  const gasUrl = getGasUrl();
+  const buildLocalFallback = (dbObj, sourceLabel = 'demo') => {
+    const sessions = (dbObj?.kehadiranSesi || []).filter((s) => s.Unit === unitName);
+    const matrix = (dbObj?.kehadiranMurid || []).filter((m) => m.Unit === unitName);
+    return {
+      source: sourceLabel,
+      unit: unitName,
+      sheetUrl: dbObj?.kehadiranMeta?.unitLinks?.[unitName]?.url || dbObj?.kehadiranMeta?.sheetUrl || '',
+      sessions,
+      matrix,
+      teachers: [],
+      dates: [],
+    };
+  };
+
+  if (!gasUrl) {
+    return buildLocalFallback(fallbackDb || loadDemoDb(), 'demo');
+  }
+
+  const sep = gasUrl.includes('?') ? '&' : '?';
+  const url = `${gasUrl}${sep}action=unitAttendance&unit=${encodeURIComponent(unitName)}${fresh ? '&fresh=1' : ''}`;
+  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) {
+    // Keserasian ke belakang jika Code.gs baharu belum di-deploy semula
+    if (String(json.error || '').includes('tidak dikenali')) {
+      return buildLocalFallback(fallbackDb || {}, 'legacy_gas');
+    }
+    throw new Error(json.error || 'Gagal memuat turun rekod kehadiran unit.');
+  }
+  return json.data;
+}
+
+export async function testKehadiranSheetConnection(sheetUrlOrId) {
+  const target = String(sheetUrlOrId || '').trim();
+  if (!target) throw new Error('Sila masukkan pautan atau ID Google Sheets Kehadiran.');
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    throw new Error('Sambungkan Google Apps Script Web App terlebih dahulu sebelum menguji Sheets Kehadiran.');
+  }
+  const sep = gasUrl.includes('?') ? '&' : '?';
+  const url = `${gasUrl}${sep}action=testKehadiranSheet&url=${encodeURIComponent(target)}`;
+  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) {
+    throw new Error(json.error || 'Gagal menguji pautan Google Sheets Kehadiran.');
+  }
+  return json.info;
+}
+
+/**
+ * Pengesahan kata laluan Admin di pihak pelayan (tidak lagi dedah admin_passcode dalam bootstrap).
+ */
+export async function verifyAdminPasscode(passcode) {
+  const clean = String(passcode || '').trim();
+  if (!clean) return { ok: true, valid: false };
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    const demoDb = loadDemoDb();
+    const expected = String(demoDb.tetapan?.admin_passcode || '').trim() || ADMIN_PASSCODE;
+    return { ok: true, valid: clean === expected };
+  }
+
+  const res = await fetch(gasUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'verifyAdminPasscode', passcode: clean }),
+  });
+  const json = await res.json();
+  if (json && json.ok === true && typeof json.valid === 'boolean') {
+    return json;
+  }
+  // Keserasian ke belakang jika pengguna belum deploy semula Code.gs versi baharu
+  if (String(json?.error || '').includes('tidak dikenali')) {
+    return { ok: true, valid: clean === ADMIN_PASSCODE, legacyFallback: true };
+  }
+  throw new Error(json?.error || 'Gagal mengesahkan kata laluan Admin.');
+}
+
+/**
  * Menghantar mutasi POST ke Google Apps Script (text/plain untuk elak CORS preflight)
  * atau melaksanakan operasi penuh pada Demo DB apabila belum disambung ke GAS.
  */
@@ -84,9 +175,16 @@ export async function postAction(action, payload = {}) {
     return runDemoMutation(action, payload);
   }
 
-  // Auto-retry sekali jika pelayan GAS sibuk seketika (LockService) atau ralat rangkaian
+  const authBody = {
+    action,
+    ...payload,
+    portalPasscode: payload.portalPasscode || getSessionPortalPasscode() || PORTAL_PASSCODE,
+    adminPasscode: payload.adminPasscode || getSessionAdminPasscode() || '',
+  };
+
+  // Auto-retry sehingga 2 kali dengan backoff + jitter jika pelayan GAS sibuk (LockService)
   let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
     try {
@@ -94,7 +192,7 @@ export async function postAction(action, payload = {}) {
         method: 'POST',
         redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action, ...payload }),
+        body: JSON.stringify(authBody),
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -113,8 +211,9 @@ export async function postAction(action, payload = {}) {
 
       if (!json || json.ok !== true) {
         const msg = (json && json.error) || 'Operasi simpan gagal disahkan oleh pelayan.';
-        if (attempt === 0 && String(msg).toLowerCase().includes('sibuk')) {
-          await new Promise((r) => setTimeout(r, 1200));
+        if (attempt < 2 && String(msg).toLowerCase().includes('sibuk')) {
+          const waitMs = 1000 * (attempt + 1) + Math.floor(Math.random() * 800);
+          await new Promise((r) => setTimeout(r, waitMs));
           continue;
         }
         const err = new Error(msg);
@@ -131,7 +230,10 @@ export async function postAction(action, payload = {}) {
         lastError = err;
       }
       if (err?.noRetry) throw lastError;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+      if (attempt < 2) {
+        const waitMs = 800 * (attempt + 1) + Math.floor(Math.random() * 600);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
     }
   }
   throw lastError || new Error('Ralat rangkaian ke Google Apps Script.');
@@ -482,6 +584,16 @@ function runDemoMutation(action, payload) {
       Object.keys(data || {}).forEach((k) => {
         db.tetapan[k] = typeof data[k] === 'object' ? JSON.stringify(data[k]) : String(data[k]);
       });
+      result = { updated: true };
+      break;
+    }
+
+    case 'changeAdminPasscode': {
+      const expected = String(db.tetapan?.admin_passcode || '').trim() || ADMIN_PASSCODE;
+      if (String(payload.currentPasscode || '').trim() !== expected) {
+        throw new Error('Kata laluan Admin semasa tidak tepat.');
+      }
+      db.tetapan.admin_passcode = String(payload.newPasscode || '').trim();
       result = { updated: true };
       break;
     }

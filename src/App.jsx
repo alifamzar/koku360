@@ -137,8 +137,8 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
-  const handleAdminUnlock = () => {
-    setAdminUnlocked(true);
+  const handleAdminUnlock = (adminPasscode = '') => {
+    setAdminUnlocked(true, adminPasscode);
     setAdminUnlockedState(true);
   };
 
@@ -168,7 +168,8 @@ export default function App() {
     if (res.data) {
       setDb(res.data);
     } else {
-      await loadData(true);
+      // doPost GAS sudah membersihkan cache; muat dengan fresh=false supaya bacaan pertama terus mengisi cache untuk guru lain
+      await loadData(false);
     }
     return res;
   };
@@ -385,7 +386,8 @@ export default function App() {
                   db={db}
                   initialUnit={focusedUnit}
                   myUnits={myUnits}
-                  onSaveAction={handleSaveAction}
+                  onReload={loadData}
+                  onNavigate={handleNavigate}
                   showToast={showToast}
                 />
               )}

@@ -117,13 +117,13 @@ export default function FailDigitalPage() {
       <section className="k-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-3">
           {/* Year Switcher */}
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50/80 p-0.5">
+          <div className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-slate-200 bg-slate-50/80 p-0.5">
             {DRIVE_YEARS.map((yr) => (
               <button
                 key={yr}
                 type="button"
                 onClick={() => setSelectedYear(yr)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer tabular-nums ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer tabular-nums ${
                   selectedYear === yr
                     ? 'bg-[#a91d26] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-950'

@@ -18,6 +18,8 @@ const STORAGE_MY_UNITS_KEY = 'koku360_my_units_v1';
 const STORAGE_GB_SIGN_KEY = 'koku360_gb_signature_v1';
 const SESSION_UNLOCK_KEY = 'koku360_access_unlocked_v1';
 const SESSION_ADMIN_UNLOCK_KEY = 'koku360_admin_unlocked_v1';
+const SESSION_PORTAL_PASS_KEY = 'koku360_portal_pass_v1';
+const SESSION_ADMIN_PASS_KEY = 'koku360_admin_pass_v1';
 
 // Sandaran memori sekiranya pelayar (cth: Safari iOS dalam iframe Google Sites) menyekat localStorage/sessionStorage
 const memoryLocal = new Map();
@@ -74,22 +76,38 @@ export function isPortalUnlocked() {
   return safeSessionGet(SESSION_UNLOCK_KEY) === '1';
 }
 
-export function setPortalUnlocked(unlocked) {
+export function setPortalUnlocked(unlocked, passcode = '') {
   if (unlocked) {
     safeSessionSet(SESSION_UNLOCK_KEY, '1');
+    safeSessionSet(SESSION_PORTAL_PASS_KEY, String(passcode || PORTAL_PASSCODE));
   } else {
     safeSessionRemove(SESSION_UNLOCK_KEY);
     safeSessionRemove(SESSION_ADMIN_UNLOCK_KEY);
+    safeSessionRemove(SESSION_PORTAL_PASS_KEY);
+    safeSessionRemove(SESSION_ADMIN_PASS_KEY);
   }
+}
+
+export function getSessionPortalPasscode() {
+  return safeSessionGet(SESSION_PORTAL_PASS_KEY) || (isPortalUnlocked() ? PORTAL_PASSCODE : '');
 }
 
 export function isAdminUnlocked() {
   return safeSessionGet(SESSION_ADMIN_UNLOCK_KEY) === '1';
 }
 
-export function setAdminUnlocked(unlocked) {
-  if (unlocked) safeSessionSet(SESSION_ADMIN_UNLOCK_KEY, '1');
-  else safeSessionRemove(SESSION_ADMIN_UNLOCK_KEY);
+export function setAdminUnlocked(unlocked, adminPasscode = '') {
+  if (unlocked) {
+    safeSessionSet(SESSION_ADMIN_UNLOCK_KEY, '1');
+    if (adminPasscode) safeSessionSet(SESSION_ADMIN_PASS_KEY, String(adminPasscode));
+  } else {
+    safeSessionRemove(SESSION_ADMIN_UNLOCK_KEY);
+    safeSessionRemove(SESSION_ADMIN_PASS_KEY);
+  }
+}
+
+export function getSessionAdminPasscode() {
+  return safeSessionGet(SESSION_ADMIN_PASS_KEY) || '';
 }
 
 export function getGasUrl() {

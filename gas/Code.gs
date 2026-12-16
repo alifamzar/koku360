@@ -19,6 +19,31 @@
  */
 
 var CACHE_TTL = 180; // 3 minit cache untuk bacaan ringan
+var UNIT_ATT_CACHE_TTL = 60; // 1 minit cache bacaan matriks per-unit
+var CACHE_MAX_CHUNKS = 16; // Had keselamatan cache (~1.44 MB)
+var DEFAULT_PORTAL_PASSCODE = '8212';
+var DEFAULT_ADMIN_PASSCODE = 'admin8212';
+var SENSITIVE_TETAPAN_KEYS = { admin_passcode: true, portal_passcode: true };
+
+// Pemetaan nama rasmi unit -> nama tab dalam Google Sheets Kehadiran (gas/KehadiranSheet.gs)
+var EXTERNAL_UNIT_TABS = [
+  { nama: 'Bulan Sabit Merah Malaysia', tab: 'BSMM', kategori: 'Unit Beruniform' },
+  { nama: 'Pengakap', tab: 'PENGAKAP', kategori: 'Unit Beruniform' },
+  { nama: 'Tunas Kadet Remaja Sekolah', tab: 'TKRS', kategori: 'Unit Beruniform' },
+  { nama: 'Pergerakan Puteri Islam Malaysia', tab: 'PPIM', kategori: 'Unit Beruniform' },
+  { nama: 'Pandu Puteri Tunas', tab: 'PPT', kategori: 'Unit Beruniform' },
+  { nama: 'Persatuan Bahasa Melayu', tab: 'BM', kategori: 'Kelab & Persatuan' },
+  { nama: 'Persatuan Bahasa Inggeris', tab: 'BI', kategori: 'Kelab & Persatuan' },
+  { nama: 'Persatuan Agama Islam', tab: 'PAI', kategori: 'Kelab & Persatuan' },
+  { nama: 'Kelab STEM', tab: 'STEM', kategori: 'Kelab & Persatuan' },
+  { nama: 'Kelab Pencegahan Jenayah', tab: 'KPJ', kategori: 'Kelab & Persatuan' },
+  { nama: 'Kelab Kerjaya', tab: 'KERJAYA', kategori: 'Kelab & Persatuan' },
+  { nama: 'Olahraga', tab: 'OLAHRAGA', kategori: 'Sukan & Permainan' },
+  { nama: 'Bola Sepak', tab: 'BOLA SEPAK', kategori: 'Sukan & Permainan' },
+  { nama: 'Bola Jaring', tab: 'BOLA JARING', kategori: 'Sukan & Permainan' },
+  { nama: 'Badminton', tab: 'BADMINTON', kategori: 'Sukan & Permainan' },
+  { nama: 'Catur', tab: 'CATUR', kategori: 'Sukan & Permainan' }
+];
 
 var SCHEMA = {
   Tetapan: ['Kunci', 'Nilai', 'Catatan'],
@@ -108,6 +133,9 @@ function setupDatabase() {
       ['min_perjumpaan', '12', 'Sasaran minimum perjumpaan setahun'],
       ['max_perjumpaan', '15', 'Had maksimum perjumpaan setahun'],
       ['arkib_folder_id', '', 'ID Folder Google Drive Arkib Laporan PK Koku (auto cipta jika kosong)'],
+      ['kehadiran_sheet_url', '', 'Pautan Google Sheets Kehadiran Asing (Mod Hybrid)'],
+      ['kehadiran_sheet_id', '', 'ID Google Sheets Kehadiran Asing (auto-ekstrak daripada URL)'],
+      ['gb_signature_dataurl', '', 'Imej PNG tandatangan digital Guru Besar untuk E-Sijil (disegerak semua peranti)'],
       ['makluman_json', JSON.stringify([
         'Kemaskini Kehadiran Murid & Guru pada setiap hari perjumpaan kokurikulum (sasaran min 12, maks 15 perjumpaan).',
         'Lengkapkan RPH & Laporan Mingguan (termasuk Elemen PIKEBM, Objektif & Refleksi) sebaik tamat perjumpaan.',
@@ -153,6 +181,30 @@ function doGet(e) {
       return jsonResponse_({ ok: true, cached: false, data: data });
     }
 
+    if (action === 'unitAttendance') {
+      var unitName = String((e && e.parameter && e.parameter.unit) || '').trim();
+      if (!unitName) {
+        return jsonResponse_({ ok: false, error: 'Parameter unit diperlukan.' });
+      }
+      var freshUnit = e && e.parameter && e.parameter.fresh === '1';
+      var cacheKey = 'koku360_uatt_' + slug_(unitName);
+      if (!freshUnit) {
+        var cachedUnit = getChunkedCache_(cacheKey);
+        if (cachedUnit) {
+          return jsonResponse_({ ok: true, cached: true, data: cachedUnit });
+        }
+      }
+      var unitData = loadUnitAttendanceDetail_(unitName);
+      setChunkedCache_(cacheKey, unitData, UNIT_ATT_CACHE_TTL);
+      return jsonResponse_({ ok: true, cached: false, data: unitData });
+    }
+
+    if (action === 'testKehadiranSheet') {
+      var targetUrl = String((e && e.parameter && e.parameter.url) || '').trim();
+      var info = testExternalKehadiranSheet_(targetUrl);
+      return jsonResponse_({ ok: true, info: info });
+    }
+
     return jsonResponse_({ ok: false, error: 'Tindakan GET tidak dikenali: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message || String(err) });
@@ -163,6 +215,46 @@ function doGet(e) {
  * POST Endpoint — Semua operasi tulis/edit/padam dilindungi LockService (anti race-condition).
  */
 function doPost(e) {
+  var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+  var payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch (parseErr) {
+    return jsonResponse_({ ok: false, error: 'Format payload JSON tidak sah.' });
+  }
+
+  var action = payload.action;
+  var ssAuth = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Semakan kata laluan Admin tanpa perlu LockService (bacaan pantas)
+  if (action === 'verifyAdminPasscode') {
+    var submittedPin = String(payload.passcode || '').trim();
+    var validAdmin = submittedPin !== '' && submittedPin === getStoredAdminPasscode_(ssAuth);
+    return jsonResponse_({ ok: true, valid: validAdmin });
+  }
+
+  // Semakan keselamatan pelayan: bezakan tindakan Admin vs tindakan Guru
+  var ADMIN_ACTIONS = {
+    saveMurid: true,
+    deleteMurid: true,
+    importMuridBulk: true,
+    saveTetapan: true,
+    changeAdminPasscode: true
+  };
+
+  if (ADMIN_ACTIONS[action]) {
+    var reqAdmin = String(payload.adminPasscode || '').trim();
+    if (!reqAdmin || reqAdmin !== getStoredAdminPasscode_(ssAuth)) {
+      return jsonResponse_({ ok: false, error: 'Akses ditolak: Kata laluan Admin tidak sah.' });
+    }
+  } else {
+    var reqPortal = String(payload.portalPasscode || '').trim();
+    var expectedPortal = getStoredPortalPasscode_(ssAuth);
+    if (!reqPortal || (reqPortal !== expectedPortal && reqPortal !== getStoredAdminPasscode_(ssAuth))) {
+      return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+    }
+  }
+
   var lock = LockService.getScriptLock();
   var hasLock = lock.tryLock(20000);
   if (!hasLock) {
@@ -173,9 +265,6 @@ function doPost(e) {
   }
 
   try {
-    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
-    var payload = JSON.parse(raw);
-    var action = payload.action;
     var result = null;
 
     switch (action) {
@@ -236,6 +325,9 @@ function doPost(e) {
       case 'saveTetapan':
         result = handleSaveTetapan_(payload.data);
         break;
+      case 'changeAdminPasscode':
+        result = handleChangeAdminPasscode_(payload.currentPasscode, payload.newPasscode);
+        break;
       default:
         return jsonResponse_({ ok: false, error: 'Tindakan POST tidak dikenali: ' + action });
     }
@@ -261,12 +353,49 @@ function loadBootstrapData_() {
   var tetapanRows = readObjects_(ss.getSheetByName('Tetapan'));
   var tetapan = {};
   tetapanRows.forEach(function (r) {
-    if (r.Kunci) tetapan[r.Kunci] = r.Nilai;
+    if (r.Kunci && !SENSITIVE_TETAPAN_KEYS[r.Kunci]) {
+      tetapan[r.Kunci] = r.Nilai;
+    }
   });
 
+  var minP = Math.max(1, Number(tetapan.min_perjumpaan) || 12);
+  var extId = extractSpreadsheetId_(tetapan.kehadiran_sheet_id || tetapan.kehadiran_sheet_url || '');
+
   var murid = readObjects_(ss.getSheetByName('Murid')).filter(isActive_);
-  var kehadiranSesi = readObjects_(ss.getSheetByName('Kehadiran_Sesi')).filter(isActive_);
-  var kehadiranMurid = readObjects_(ss.getSheetByName('Kehadiran_Murid'));
+  var kehadiranSesi = [];
+  var kehadiranMurid = [];
+  var takwim = { 'Unit Beruniform': [], 'Kelab & Persatuan': [], 'Sukan & Permainan': [] };
+  var kehadiranMeta = {
+    source: 'master_fallback',
+    connected: false,
+    sheetId: extId,
+    sheetUrl: extId ? ('https://docs.google.com/spreadsheets/d/' + extId + '/edit') : '',
+    unitLinks: {},
+    error: ''
+  };
+
+  if (extId) {
+    try {
+      var extSummary = loadExternalAttendanceSummary_(extId, minP);
+      kehadiranSesi = extSummary.sessions;
+      takwim = extSummary.takwim;
+      kehadiranMeta = {
+        source: 'external_sheet',
+        connected: true,
+        sheetId: extId,
+        sheetUrl: extSummary.sheetUrl,
+        sheetName: extSummary.sheetName,
+        unitLinks: extSummary.unitLinks,
+        error: ''
+      };
+    } catch (extErr) {
+      kehadiranMeta.error = extErr.message || String(extErr);
+      kehadiranSesi = readObjects_(ss.getSheetByName('Kehadiran_Sesi')).filter(isActive_);
+    }
+  } else {
+    kehadiranSesi = readObjects_(ss.getSheetByName('Kehadiran_Sesi')).filter(isActive_);
+  }
+
   var rph = readObjects_(ss.getSheetByName('RPH')).filter(isActive_);
   var laporanAktiviti = readObjects_(ss.getSheetByName('Laporan_Aktiviti')).filter(isActive_);
   var penyertaan = readObjects_(ss.getSheetByName('Penyertaan_Pencapaian')).filter(isActive_);
@@ -279,6 +408,8 @@ function loadBootstrapData_() {
     murid: murid,
     kehadiranSesi: kehadiranSesi,
     kehadiranMurid: kehadiranMurid,
+    kehadiranMeta: kehadiranMeta,
+    takwim: takwim,
     rph: rph,
     laporanAktiviti: laporanAktiviti,
     penyertaan: penyertaan,
@@ -686,12 +817,58 @@ function handleImportMuridBulk_(rows) {
 function handleSaveTetapan_(kvMap) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Tetapan');
+  var cleanMap = {};
   Object.keys(kvMap || {}).forEach(function (key) {
+    // Kunci sensitif hanya boleh diubah melalui tindakan khas changeAdminPasscode
+    if (SENSITIVE_TETAPAN_KEYS[key]) return;
+    cleanMap[key] = kvMap[key];
+  });
+
+  if (cleanMap.kehadiran_sheet_url !== undefined) {
+    var extractedId = extractSpreadsheetId_(cleanMap.kehadiran_sheet_url);
+    cleanMap.kehadiran_sheet_id = extractedId;
+    cleanMap.kehadiran_sheet_url = extractedId
+      ? ('https://docs.google.com/spreadsheets/d/' + extractedId + '/edit')
+      : '';
+  } else if (cleanMap.kehadiran_sheet_id !== undefined) {
+    var eid = extractSpreadsheetId_(cleanMap.kehadiran_sheet_id);
+    cleanMap.kehadiran_sheet_id = eid;
+    cleanMap.kehadiran_sheet_url = eid
+      ? ('https://docs.google.com/spreadsheets/d/' + eid + '/edit')
+      : '';
+  }
+
+  Object.keys(cleanMap).forEach(function (key) {
     upsertRow_(sheet, 'Tetapan', 'Kunci', {
       Kunci: key,
-      Nilai: typeof kvMap[key] === 'object' ? JSON.stringify(kvMap[key]) : String(kvMap[key]),
+      Nilai: typeof cleanMap[key] === 'object' ? JSON.stringify(cleanMap[key]) : String(cleanMap[key]),
       Catatan: 'Dikemaskini melalui Koku360'
     });
+  });
+  return { updated: true };
+}
+
+function handleChangeAdminPasscode_(currentPasscode, newPasscode) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var stored = getStoredAdminPasscode_(ss);
+  var cur = String(currentPasscode || '').trim();
+  var next = String(newPasscode || '').trim();
+
+  if (cur !== stored) {
+    throw new Error('Kata laluan Admin semasa tidak tepat.');
+  }
+  if (next.length < 4) {
+    throw new Error('Kata laluan baharu mestilah sekurang-kurangnya 4 aksara.');
+  }
+  if (next === getStoredPortalPasscode_(ss)) {
+    throw new Error('Kata laluan Admin mestilah berbeza daripada kata laluan guru.');
+  }
+
+  var sheet = ss.getSheetByName('Tetapan');
+  upsertRow_(sheet, 'Tetapan', 'Kunci', {
+    Kunci: 'admin_passcode',
+    Nilai: next,
+    Catatan: 'Kata laluan Admin Tetapan (disahkan di pelayan)'
   });
   return { updated: true };
 }
@@ -889,7 +1066,7 @@ function setChunkedCache_(key, dataObj, ttl) {
     var str = JSON.stringify(dataObj);
     var chunkSize = 90000;
     var count = Math.ceil(str.length / chunkSize);
-    if (count > 8) return; // Elak lebihi had cache jika data terlalu besar
+    if (count > CACHE_MAX_CHUNKS) return; // Elak lebihi had cache jika data terlalu besar
     var toPut = {};
     toPut[key + '_meta'] = String(count);
     for (var i = 0; i < count; i++) {
@@ -925,7 +1102,386 @@ function clearAllCaches_() {
   try {
     var cache = CacheService.getScriptCache();
     var keys = ['koku360_bootstrap_meta'];
-    for (var i = 0; i < 8; i++) keys.push('koku360_bootstrap_' + i);
+    for (var i = 0; i < CACHE_MAX_CHUNKS; i++) keys.push('koku360_bootstrap_' + i);
+    EXTERNAL_UNIT_TABS.forEach(function (u) {
+      var uk = 'koku360_uatt_' + slug_(u.nama);
+      keys.push(uk + '_meta');
+      for (var j = 0; j < 4; j++) keys.push(uk + '_' + j);
+    });
     cache.removeAll(keys);
   } catch (e) {}
+}
+
+/* ============================================================================
+ * PENGESAHAN KATA LALUAN & INTEGRASI GOOGLE SHEETS KEHADIRAN ASING (HYBRID)
+ * ============================================================================ */
+
+function getStoredTetapanValue_(ss, key, fallback) {
+  var sheet = ss.getSheetByName('Tetapan');
+  if (!sheet || sheet.getLastRow() <= 1) return fallback;
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === key) {
+      var val = String(rows[i][1] || '').trim();
+      return val || fallback;
+    }
+  }
+  return fallback;
+}
+
+function getStoredAdminPasscode_(ss) {
+  return getStoredTetapanValue_(ss, 'admin_passcode', DEFAULT_ADMIN_PASSCODE);
+}
+
+function getStoredPortalPasscode_(ss) {
+  return getStoredTetapanValue_(ss, 'portal_passcode', DEFAULT_PORTAL_PASSCODE);
+}
+
+function extractSpreadsheetId_(raw) {
+  var str = String(raw || '').trim();
+  if (!str) return '';
+  var m = str.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (m && m[1]) return m[1];
+  if (/^[a-zA-Z0-9-_]{20,}$/.test(str)) return str;
+  return '';
+}
+
+function formatIsoDateValue_(v) {
+  if (!v) return '';
+  if (v instanceof Date) {
+    return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  var s = String(v).trim();
+  // Sokong format dd/mm/yyyy atau d/m/yyyy dari Google Sheets manual
+  var dmy = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+  if (dmy) {
+    var yr = dmy[3].length === 2 ? ('20' + dmy[3]) : dmy[3];
+    var mo = ('0' + dmy[2]).slice(-2);
+    var dy = ('0' + dmy[1]).slice(-2);
+    return yr + '-' + mo + '-' + dy;
+  }
+  return s;
+}
+
+function getHariBMFromIso_(isoStr) {
+  if (!isoStr) return '';
+  var m = String(isoStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  var days = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
+  return days[d.getDay()] || '';
+}
+
+function findExternalUnitMeta_(unitName) {
+  var needle = String(unitName || '').trim().toLowerCase();
+  for (var i = 0; i < EXTERNAL_UNIT_TABS.length; i++) {
+    var u = EXTERNAL_UNIT_TABS[i];
+    if (u.nama.toLowerCase() === needle || u.tab.toLowerCase() === needle) return u;
+  }
+  return null;
+}
+
+function loadExternalTakwim_(extSs) {
+  var takwim = { 'Unit Beruniform': [], 'Kelab & Persatuan': [], 'Sukan & Permainan': [] };
+  var sh = extSs.getSheetByName('TAKWIM') || extSs.getSheetByName('TARIKH PERJUMPAAN');
+  if (!sh || sh.getLastRow() < 4) return takwim;
+
+  var maxCols = Math.min(11, sh.getLastColumn());
+  var vals = sh.getRange(4, 1, Math.min(15, sh.getLastRow() - 3), maxCols).getValues();
+
+  // Format baharu (3 kategori bersebelahan: UB col 0-2, KP col 4-6, SP col 8-10)
+  var blocks = [
+    { cat: 'Unit Beruniform', c: 0 },
+    { cat: 'Kelab & Persatuan', c: 4 },
+    { cat: 'Sukan & Permainan', c: 8 }
+  ];
+
+  blocks.forEach(function (b) {
+    if (b.c >= maxCols) return;
+    for (var i = 0; i < vals.length; i++) {
+      var pNum = Number(vals[i][b.c]) || (i + 1);
+      var tarikh = formatIsoDateValue_(vals[i][b.c + 1]);
+      var catatan = b.c + 2 < maxCols ? String(vals[i][b.c + 2] || '').trim() : '';
+      takwim[b.cat].push({
+        perjumpaan: pNum,
+        tarikh: tarikh,
+        hari: getHariBMFromIso_(tarikh),
+        catatan: catatan
+      });
+    }
+  });
+  return takwim;
+}
+
+/**
+ * Baca HANYA tab RINGKASAN_SESI + TAKWIM daripada Google Sheets Kehadiran asing
+ * (< 0.4 saat, ~25 KB — mengelakkan bottleneck 1,500 baris dalam bootstrap!).
+ */
+function loadExternalAttendanceSummary_(extId, minPerjumpaan) {
+  var extSs = SpreadsheetApp.openById(extId);
+  var baseUrl = 'https://docs.google.com/spreadsheets/d/' + extId + '/edit';
+  var ringSheet = extSs.getSheetByName('RINGKASAN_SESI');
+  if (!ringSheet || ringSheet.getLastRow() <= 1) {
+    throw new Error('Tab "RINGKASAN_SESI" tidak ditemui dalam Google Sheets Kehadiran. Sila jalankan setupKehadiranWorkbook().');
+  }
+
+  var rows = readObjects_(ringSheet);
+  var sessions = [];
+  var unitLinks = {};
+
+  rows.forEach(function (r) {
+    var unit = String(r.Unit || '').trim();
+    if (!unit) return;
+    var gid = String(r.Gid || '').trim();
+    var tab = String(r.Tab || '').trim();
+    if (!unitLinks[unit]) {
+      unitLinks[unit] = {
+        tab: tab,
+        gid: gid,
+        url: gid ? (baseUrl + '#gid=' + gid) : baseUrl
+      };
+    }
+
+    var hadirMurid = Number(r.Hadir_Murid || 0);
+    var jumlahMurid = Number(r.Jumlah_Murid || 0);
+    var hadirGuru = Number(r.Hadir_Guru || 0);
+    var jumlahGuruDaftar = Number(r.Jumlah_Guru_Daftar || 0);
+    if (hadirMurid <= 0 && hadirGuru <= 0) return;
+
+    var tarikh = formatIsoDateValue_(r.Tarikh);
+    var peratus = Number(r.Peratus || 0);
+    if (!peratus && jumlahMurid > 0 && hadirMurid > 0) {
+      peratus = Math.round((hadirMurid / jumlahMurid) * 1000) / 10;
+    }
+
+    sessions.push({
+      Sesi_ID: String(r.Sesi_ID || (slug_(unit) + '_P' + r.Perjumpaan)),
+      Unit: unit,
+      Kategori: String(r.Kategori || ''),
+      Perjumpaan: Number(r.Perjumpaan || 0),
+      Tarikh: tarikh,
+      Hari: getHariBMFromIso_(tarikh),
+      Masa: String(r.Masa || '').trim() || '12.30 p.m. - 3.00 p.m.',
+      Tempat: String(r.Tempat || '').trim(),
+      Guru_Hadir: '',
+      Jumlah_Guru: jumlahGuruDaftar > 0 ? (hadirGuru + '/' + jumlahGuruDaftar) : (hadirGuru > 0 ? String(hadirGuru) : ''),
+      Hadir_Murid: hadirMurid,
+      Jumlah_Murid: jumlahMurid,
+      Peratus: peratus,
+      Catatan: String(r.Catatan_Takwim || '').trim(),
+      Status: 'ACTIVE',
+      Sumber: 'EXTERNAL_SHEET'
+    });
+  });
+
+  var takwim = loadExternalTakwim_(extSs);
+  return {
+    sheetName: extSs.getName(),
+    sheetUrl: baseUrl,
+    sessions: sessions,
+    unitLinks: unitLinks,
+    takwim: takwim
+  };
+}
+
+/**
+ * Bacaan ON-DEMAND 1 tab unit sahaja untuk halaman Kehadiran (View-Only + Export PDF/Excel).
+ */
+function loadUnitAttendanceDetail_(unitName) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var minP = getMinPerjumpaan_(ss);
+  var extId = extractSpreadsheetId_(
+    getStoredTetapanValue_(ss, 'kehadiran_sheet_id', '') ||
+    getStoredTetapanValue_(ss, 'kehadiran_sheet_url', '')
+  );
+  var meta = findExternalUnitMeta_(unitName);
+  var canonicalUnit = meta ? meta.nama : unitName;
+
+  // Jika belum sambung Sheets Kehadiran asing, jatuh balik baca dari tab Master (hanya unit ini)
+  if (!extId) {
+    var fallbackSessions = readObjects_(ss.getSheetByName('Kehadiran_Sesi')).filter(function (s) {
+      return isActive_(s) && s.Unit === canonicalUnit;
+    });
+    var fallbackMatrix = readObjects_(ss.getSheetByName('Kehadiran_Murid')).filter(function (m) {
+      return m.Unit === canonicalUnit && Number(m.Jumlah_Sesi || 0) > 0;
+    });
+    return {
+      source: 'master_fallback',
+      unit: canonicalUnit,
+      kategori: meta ? meta.kategori : '',
+      sheetUrl: '',
+      sessions: fallbackSessions,
+      matrix: fallbackMatrix,
+      teachers: [],
+      dates: []
+    };
+  }
+
+  var extSs = SpreadsheetApp.openById(extId);
+  var baseUrl = 'https://docs.google.com/spreadsheets/d/' + extId + '/edit';
+  var tabName = meta ? meta.tab : unitName;
+  var sheet = extSs.getSheetByName(tabName) || extSs.getSheetByName(canonicalUnit);
+  if (!sheet) {
+    throw new Error('Tab unit "' + tabName + '" tidak ditemui dalam Google Sheets Kehadiran.');
+  }
+
+  var gid = sheet.getSheetId();
+  var tabUrl = baseUrl + '#gid=' + gid;
+
+  // Baca sekali gus (1 batch read: A6:U156 = 151 baris x 21 kolum — sangat pantas!)
+  var lastR = Math.min(156, sheet.getLastRow());
+  var block = sheet.getRange(6, 1, Math.max(1, lastR - 5), 21).getValues();
+  // Indeks dalam block: row N berada pada block[N - 6]
+  var dateRow = block[0] || [];
+  var dates = [];
+  for (var p = 0; p < 15; p++) {
+    dates.push(formatIsoDateValue_(dateRow[4 + p]));
+  }
+
+  var tempatRow = (155 - 6 < block.length) ? block[155 - 6] : [];
+  var masaRow = (156 - 6 < block.length) ? block[156 - 6] : [];
+
+  // 1. Kumpul murid aktif (Baris 7..136 -> block[1..130])
+  var rawStudents = [];
+  var sessionStudentPresent = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (var sr = 1; sr <= 130 && sr < block.length; sr++) {
+    var row = block[sr];
+    var nama = String(row[2] || '').trim();
+    if (!nama) continue;
+    var flags = [];
+    for (var k = 0; k < 15; k++) {
+      var isPresent = (row[4 + k] === true || String(row[4 + k]).toUpperCase() === 'TRUE');
+      flags.push(isPresent);
+      if (isPresent) sessionStudentPresent[k]++;
+    }
+    rawStudents.push({
+      idMurid: String(row[1] || ('S' + sr)).trim(),
+      nama: nama,
+      kelas: String(row[3] || '').trim(),
+      flags: flags
+    });
+  }
+
+  // 2. Kumpul guru penasihat (Baris 141..152 -> block[135..146])
+  var teachers = [];
+  var sessionTeacherNames = [];
+  var sessionTeacherPresent = [];
+  for (var tp = 0; tp < 15; tp++) {
+    sessionTeacherNames.push([]);
+    sessionTeacherPresent.push(0);
+  }
+  for (var tr = 135; tr <= 146 && tr < block.length; tr++) {
+    var tRow = block[tr];
+    var tNama = String(tRow[2] || '').trim();
+    if (!tNama) continue;
+    var tRole = String(tRow[3] || '').trim();
+    var tFlags = [];
+    var tCount = 0;
+    for (var tk = 0; tk < 15; tk++) {
+      var tPres = (tRow[4 + tk] === true || String(tRow[4 + tk]).toUpperCase() === 'TRUE');
+      tFlags.push(tPres);
+      if (tPres) {
+        tCount++;
+        sessionTeacherPresent[tk]++;
+        sessionTeacherNames[tk].push(tNama);
+      }
+    }
+    teachers.push({ nama: tNama, peranan: tRole, flags: tFlags, jumlahHadir: tCount });
+  }
+
+  // Tentukan sesi P1..P15 mana yang benar-benar telah dilaksanakan (ada >=1 murid atau >=1 guru hadir)
+  var executedFlags = [];
+  var sessions = [];
+  var totalStudents = rawStudents.length;
+  var totalTeachers = teachers.length;
+  for (var sp = 0; sp < 15; sp++) {
+    var executed = sessionStudentPresent[sp] > 0 || sessionTeacherPresent[sp] > 0;
+    executedFlags.push(executed);
+    if (executed) {
+      var pct = totalStudents > 0 ? Math.round((sessionStudentPresent[sp] / totalStudents) * 1000) / 10 : 0;
+      sessions.push({
+        Sesi_ID: slug_(canonicalUnit) + '_P' + (sp + 1),
+        Unit: canonicalUnit,
+        Kategori: meta ? meta.kategori : '',
+        Perjumpaan: sp + 1,
+        Tarikh: dates[sp] || '',
+        Hari: getHariBMFromIso_(dates[sp]),
+        Masa: String(masaRow[4 + sp] || '').trim() || '12.30 p.m. - 3.00 p.m.',
+        Tempat: String(tempatRow[4 + sp] || '').trim(),
+        Guru_Hadir: sessionTeacherNames[sp].join(', '),
+        Jumlah_Guru: totalTeachers > 0 ? (sessionTeacherPresent[sp] + '/' + totalTeachers) : (sessionTeacherPresent[sp] > 0 ? String(sessionTeacherPresent[sp]) : ''),
+        Hadir_Murid: sessionStudentPresent[sp],
+        Jumlah_Murid: totalStudents,
+        Peratus: pct,
+        Status: 'ACTIVE'
+      });
+    }
+  }
+
+  // 3. Bina matriks Kehadiran_Murid serasi 100% dengan PDF B1 & Excel exporter
+  var matrix = rawStudents.map(function (stu) {
+    var obj = {
+      Key_ID: stu.idMurid + '__' + slug_(canonicalUnit),
+      ID_Murid: stu.idMurid,
+      Nama: stu.nama,
+      Kelas: stu.kelas,
+      Kategori: meta ? meta.kategori : '',
+      Unit: canonicalUnit
+    };
+    var jHadir = 0;
+    var jSesi = 0;
+    for (var m = 0; m < 15; m++) {
+      if (executedFlags[m]) {
+        jSesi++;
+        if (stu.flags[m]) {
+          obj['P' + (m + 1)] = 'H';
+          jHadir++;
+        } else {
+          obj['P' + (m + 1)] = 'TH';
+        }
+      } else {
+        obj['P' + (m + 1)] = '';
+      }
+    }
+    obj.Jumlah_Hadir = jHadir;
+    obj.Jumlah_Sesi = jSesi;
+    obj.Peratus = calcKehadiranPeratus_(jHadir, minP);
+    return obj;
+  });
+
+  return {
+    source: 'external_sheet',
+    unit: canonicalUnit,
+    tab: tabName,
+    kategori: meta ? meta.kategori : '',
+    sheetUrl: tabUrl,
+    workbookUrl: baseUrl,
+    dates: dates,
+    sessions: sessions,
+    matrix: matrix,
+    teachers: teachers
+  };
+}
+
+function testExternalKehadiranSheet_(urlOrId) {
+  var id = extractSpreadsheetId_(urlOrId);
+  if (!id) {
+    throw new Error('URL atau ID Google Sheets Kehadiran tidak sah.');
+  }
+  var extSs = SpreadsheetApp.openById(id);
+  var hasRingkasan = Boolean(extSs.getSheetByName('RINGKASAN_SESI'));
+  var hasTakwim = Boolean(extSs.getSheetByName('TAKWIM') || extSs.getSheetByName('TARIKH PERJUMPAAN'));
+  if (!hasRingkasan) {
+    throw new Error('Fail ditemui ("' + extSs.getName() + '"), tetapi tab "RINGKASAN_SESI" tiada. Sila jalankan setupKehadiranWorkbook() daripada gas/KehadiranSheet.gs dahulu.');
+  }
+  var summary = loadExternalAttendanceSummary_(id, 12);
+  return {
+    sheetId: id,
+    sheetName: extSs.getName(),
+    sheetUrl: 'https://docs.google.com/spreadsheets/d/' + id + '/edit',
+    hasRingkasan: hasRingkasan,
+    hasTakwim: hasTakwim,
+    unitCount: Object.keys(summary.unitLinks).length,
+    executedSessions: summary.sessions.length
+  };
 }

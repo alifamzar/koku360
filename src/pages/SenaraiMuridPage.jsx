@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Search } from 'lucide-react';
 import { UNITS } from '../data/sksjData';
 import { exportStudentListPdf } from '../utils/pdfEngine';
 import { exportStudentsExcel } from '../utils/exportExcel';
+
+const PAGE_SIZE = 50;
 
 export default function SenaraiMuridPage({ db, initialUnit }) {
   const [viewMode, setViewMode] = useState(initialUnit ? 'unit' : 'semua');
@@ -10,6 +12,7 @@ export default function SenaraiMuridPage({ db, initialUnit }) {
   const [selectedKelas, setSelectedKelas] = useState('Semua');
   const [selectedTahun, setSelectedTahun] = useState('Semua');
   const [query, setQuery] = useState('');
+  const [pageIdx, setPageIdx] = useState(1);
 
   useEffect(() => {
     if (initialUnit) {
@@ -53,6 +56,17 @@ export default function SenaraiMuridPage({ db, initialUnit }) {
       })
       .sort((a, b) => `${a.Kelas} ${a.Nama}`.localeCompare(`${b.Kelas} ${b.Nama}`));
   }, [students, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
+
+  useEffect(() => {
+    setPageIdx(1);
+  }, [viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(pageIdx, totalPages);
+  const pagedStudents = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
 
   const exportSubtitle =
     viewMode === 'unit'
@@ -219,9 +233,11 @@ export default function SenaraiMuridPage({ db, initialUnit }) {
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((s, idx) => (
+                  pagedStudents.map((s, idx) => (
                     <tr key={s.ID_Murid} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3.5 px-5 text-slate-400 tabular-nums">{idx + 1}</td>
+                      <td className="py-3.5 px-5 text-slate-400 tabular-nums">
+                        {(safePage - 1) * PAGE_SIZE + idx + 1}
+                      </td>
                       <td className="py-3.5 px-3 font-medium text-slate-900">{s.Nama}</td>
                       <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">{s.Kelas}</td>
                       <td className="py-3.5 px-2 text-center">
@@ -244,6 +260,38 @@ export default function SenaraiMuridPage({ db, initialUnit }) {
               </tbody>
             </table>
           </div>
+
+          {totalPages > 1 && (
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span className="tabular-nums">
+                Memaparkan {(safePage - 1) * PAGE_SIZE + 1}–
+                {Math.min(safePage * PAGE_SIZE, filtered.length)} daripada {filtered.length} murid
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPageIdx((p) => Math.max(1, p - 1))}
+                  className="k-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Sebelum</span>
+                </button>
+                <span className="px-2 font-semibold tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPageIdx((p) => Math.min(totalPages, p + 1))}
+                  className="k-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  <span>Seterusnya</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </div>
 

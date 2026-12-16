@@ -2,8 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   KeyRound,
   Lock,
   Plus,
@@ -18,14 +22,20 @@ import {
   X,
 } from 'lucide-react';
 import {
-  ADMIN_PASSCODE,
+  DEFAULT_GAS_URL,
   PORTAL_PASSCODE,
   getGasUrl,
   getGbSignatureDataUrl,
+  setAdminUnlocked,
   setGasUrl,
   setGbSignatureDataUrl,
 } from '../config/appConfig';
-import { resetDemoDb, testGasConnection } from '../services/api';
+import {
+  resetDemoDb,
+  testGasConnection,
+  testKehadiranSheetConnection,
+  verifyAdminPasscode,
+} from '../services/api';
 import { readTransparentPng } from '../utils/imageCompress';
 import { SCHOOL_INFO, UNITS } from '../data/sksjData';
 import {
@@ -49,11 +59,12 @@ export default function TetapanPage({
 }) {
   const confirm = useConfirm();
   const tetapan = db.tetapan || {};
-  const activeAdminPasscode = String(tetapan.admin_passcode || '').trim() || ADMIN_PASSCODE;
+  const PAGE_SIZE = 50;
 
   // Admin Gate state
   const [adminPin, setAdminPin] = useState('');
   const [showAdminPin, setShowAdminPin] = useState(false);
+  const [verifyingAdmin, setVerifyingAdmin] = useState(false);
   const [adminError, setAdminError] = useState('');
 
   // Admin Tab state ('murid' | 'sistem')
@@ -62,9 +73,28 @@ export default function TetapanPage({
   // Portal settings state
   const [urlInput, setUrlInput] = useState(getGasUrl());
   const [testing, setTesting] = useState(false);
+  const [kehadiranUrlInput, setKehadiranUrlInput] = useState(
+    tetapan.kehadiran_sheet_url || tetapan.kehadiran_sheet_id || ''
+  );
+  const [testingKehadiran, setTestingKehadiran] = useState(false);
+  const [savingKehadiranUrl, setSavingKehadiranUrl] = useState(false);
+  const [kehadiranTestInfo, setKehadiranTestInfo] = useState(null);
   const [saving, setSaving] = useState(false);
   const [schoolFeedback, setSchoolFeedback] = useState({ status: 'idle' });
-  const [gbSign, setGbSign] = useState(getGbSignatureDataUrl());
+  const [gbSign, setGbSign] = useState(
+    () => String(tetapan.gb_signature_dataurl || '').trim() || getGbSignatureDataUrl()
+  );
+  const [savingSign, setSavingSign] = useState(false);
+  const [studentPage, setStudentPage] = useState(1);
+
+  useEffect(() => {
+    setKehadiranUrlInput(tetapan.kehadiran_sheet_url || tetapan.kehadiran_sheet_id || '');
+  }, [tetapan.kehadiran_sheet_url, tetapan.kehadiran_sheet_id]);
+
+  useEffect(() => {
+    const synced = String(tetapan.gb_signature_dataurl || '').trim();
+    if (synced) setGbSign(synced);
+  }, [tetapan.gb_signature_dataurl]);
 
   const [schoolForm, setSchoolForm] = useState({
     nama_sekolah: tetapan.nama_sekolah || SCHOOL_INFO.nama,
@@ -160,17 +190,42 @@ export default function TetapanPage({
       .sort((a, b) => `${a.Kelas} ${a.Nama}`.localeCompare(`${b.Kelas} ${b.Nama}`));
   }, [students, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
 
-  const handleUnlockSubmit = (e) => {
+  useEffect(() => {
+    setStudentPage(1);
+  }, [viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
+
+  const totalStudentPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
+  const safeStudentPage = Math.min(studentPage, totalStudentPages);
+  const pagedStudents = useMemo(() => {
+    const start = (safeStudentPage - 1) * PAGE_SIZE;
+    return filteredStudents.slice(start, start + PAGE_SIZE);
+  }, [filteredStudents, safeStudentPage]);
+
+  const handleUnlockSubmit = async (e) => {
     e.preventDefault();
-    if (adminPin.trim() === activeAdminPasscode) {
-      setAdminError('');
-      setAdminPin('');
-      onAdminUnlock();
-      showToast('Akses Admin berjaya dibuka.', 'success');
+    if (verifyingAdmin) return;
+    const submitted = adminPin.trim();
+    if (!submitted) {
+      setAdminError('Sila masukkan kata laluan Admin.');
       return;
     }
-    setAdminError('Kata laluan Admin tidak tepat. Sila cuba lagi.');
-    setAdminPin('');
+    setVerifyingAdmin(true);
+    setAdminError('');
+    try {
+      const check = await verifyAdminPasscode(submitted);
+      if (check && check.valid) {
+        setAdminPin('');
+        onAdminUnlock(submitted);
+        showToast('Akses Admin berjaya dibuka.', 'success');
+        return;
+      }
+      setAdminError('Kata laluan Admin tidak tepat. Sila cuba lagi.');
+      setAdminPin('');
+    } catch (err) {
+      setAdminError(err?.message || 'Gagal mengesahkan kata laluan Admin.');
+    } finally {
+      setVerifyingAdmin(false);
+    }
   };
 
   const handleLockAdmin = () => {
@@ -260,7 +315,12 @@ export default function TetapanPage({
     const trimmed = urlInput.trim();
     if (!trimmed) {
       setGasUrl('');
-      showToast('URL GAS dikosongkan — bertukar ke Mod Demo.', 'info');
+      if (DEFAULT_GAS_URL.trim()) {
+        setUrlInput(DEFAULT_GAS_URL.trim());
+        showToast('Tetapan pelayar dikosongkan — kembali kepada URL GAS lalai sekolah.', 'info');
+      } else {
+        showToast('URL GAS dikosongkan — bertukar ke Mod Demo.', 'info');
+      }
       await onReload(true);
       return;
     }
@@ -274,6 +334,48 @@ export default function TetapanPage({
       showToast(`Sambungan gagal: ${err.message}`, 'error');
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleTestKehadiranSheet = async () => {
+    const trimmed = kehadiranUrlInput.trim();
+    if (!trimmed) {
+      showToast('Sila tampal URL atau ID Google Sheets Kehadiran dahulu.', 'error');
+      return;
+    }
+    setTestingKehadiran(true);
+    setKehadiranTestInfo(null);
+    try {
+      const info = await testKehadiranSheetConnection(trimmed);
+      setKehadiranTestInfo(info);
+      showToast(
+        `Berjaya! "${info.sheetName}" disahkan (${info.unitCount} unit, ${info.executedSessions} sesi direkod).`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err?.message || 'Gagal menguji pautan Google Sheets Kehadiran.', 'error');
+    } finally {
+      setTestingKehadiran(false);
+    }
+  };
+
+  const handleSaveKehadiranSheetUrl = async () => {
+    if (savingKehadiranUrl) return;
+    const trimmed = kehadiranUrlInput.trim();
+    setSavingKehadiranUrl(true);
+    try {
+      await onSaveAction('saveTetapan', { data: { kehadiran_sheet_url: trimmed } });
+      setKehadiranTestInfo(null);
+      showToast(
+        trimmed
+          ? 'Pautan Google Sheets Kehadiran berjaya disimpan & disegerakkan ke Dashboard.'
+          : 'Pautan Google Sheets Kehadiran dikosongkan.',
+        'success'
+      );
+    } catch (err) {
+      showToast(err?.message || 'Gagal menyimpan pautan Google Sheets Kehadiran.', 'error');
+    } finally {
+      setSavingKehadiranUrl(false);
     }
   };
 
@@ -323,10 +425,10 @@ export default function TetapanPage({
 
     const cur = passForm.currentPass.trim();
     const next = passForm.newPass.trim();
-    const confirm = passForm.confirmPass.trim();
+    const confirmVal = passForm.confirmPass.trim();
 
-    if (cur !== activeAdminPasscode) {
-      const msg = 'Kata laluan Admin semasa tidak tepat.';
+    if (!cur) {
+      const msg = 'Sila masukkan kata laluan Admin semasa.';
       setPassFeedback({ status: 'error', message: msg });
       showToast(msg, 'error');
       return;
@@ -343,7 +445,7 @@ export default function TetapanPage({
       showToast(msg, 'error');
       return;
     }
-    if (next !== confirm) {
+    if (next !== confirmVal) {
       const msg = 'Pengesahan kata laluan baharu tidak sepadan.';
       setPassFeedback({ status: 'error', message: msg });
       showToast(msg, 'error');
@@ -355,11 +457,15 @@ export default function TetapanPage({
     setPassFeedback({ status: 'saving' });
 
     try {
-      const res = await onSaveAction('saveTetapan', { data: { admin_passcode: next } });
+      const res = await onSaveAction('changeAdminPasscode', {
+        currentPasscode: cur,
+        newPasscode: next,
+      });
       if (!res || res.ok !== true) {
         throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
       }
 
+      setAdminUnlocked(true, next);
       await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
 
@@ -381,16 +487,36 @@ export default function TetapanPage({
   const handleSignatureUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const dataUrl = await readTransparentPng(file);
-    setGbSignatureDataUrl(dataUrl);
-    setGbSign(dataUrl);
-    showToast('Imej tandatangan digital Guru Besar disimpan untuk E-Sijil.', 'success');
+    setSavingSign(true);
+    try {
+      const dataUrl = await readTransparentPng(file);
+      setGbSignatureDataUrl(dataUrl);
+      setGbSign(dataUrl);
+      await onSaveAction('saveTetapan', { data: { gb_signature_dataurl: dataUrl } });
+      showToast(
+        'Tandatangan Guru Besar disimpan ke Google Sheets (disegerakkan ke semua peranti guru).',
+        'success'
+      );
+    } catch (err) {
+      showToast(err?.message || 'Gagal memuat naik tandatangan digital.', 'error');
+    } finally {
+      setSavingSign(false);
+      e.target.value = '';
+    }
   };
 
-  const clearSignature = () => {
-    setGbSignatureDataUrl('');
-    setGbSign('');
-    showToast('Imej tandatangan digital dibuang.', 'info');
+  const clearSignature = async () => {
+    setSavingSign(true);
+    try {
+      setGbSignatureDataUrl('');
+      setGbSign('');
+      await onSaveAction('saveTetapan', { data: { gb_signature_dataurl: '' } });
+      showToast('Imej tandatangan digital Guru Besar telah dibuang daripada sistem.', 'info');
+    } catch (err) {
+      showToast(err?.message || 'Gagal membuang tandatangan digital.', 'error');
+    } finally {
+      setSavingSign(false);
+    }
   };
 
   const handleResetDemo = async () => {
@@ -468,8 +594,8 @@ export default function TetapanPage({
                 )}
               </div>
 
-              <button type="submit" className="k-btn-primary w-full py-2.5 text-sm">
-                <span>Masuk Mod Admin</span>
+              <button type="submit" disabled={verifyingAdmin} className="k-btn-primary w-full py-2.5 text-sm">
+                <span>{verifyingAdmin ? 'Mengesahkan...' : 'Masuk Mod Admin'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -712,9 +838,11 @@ export default function TetapanPage({
                     </td>
                   </tr>
                 ) : (
-                  filteredStudents.map((s, idx) => (
+                  pagedStudents.map((s, idx) => (
                     <tr key={s.ID_Murid} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3.5 px-5 text-slate-400 tabular-nums">{idx + 1}</td>
+                      <td className="py-3.5 px-5 text-slate-400 tabular-nums">
+                        {(safeStudentPage - 1) * PAGE_SIZE + idx + 1}
+                      </td>
                       <td className="py-3.5 px-3 font-medium text-slate-900">{s.Nama}</td>
                       <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">{s.Kelas}</td>
                       <td className="py-3.5 px-2 text-center">
@@ -754,6 +882,39 @@ export default function TetapanPage({
               </tbody>
             </table>
           </div>
+
+          {totalStudentPages > 1 && (
+            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span className="tabular-nums">
+                Memaparkan {(safeStudentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(safeStudentPage * PAGE_SIZE, filteredStudents.length)} daripada{' '}
+                {filteredStudents.length} murid
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safeStudentPage <= 1}
+                  onClick={() => setStudentPage((p) => Math.max(1, p - 1))}
+                  className="k-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Sebelum</span>
+                </button>
+                <span className="px-2 font-semibold tabular-nums">
+                  {safeStudentPage} / {totalStudentPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeStudentPage >= totalStudentPages}
+                  onClick={() => setStudentPage((p) => Math.min(totalStudentPages, p + 1))}
+                  className="k-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  <span>Seterusnya</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -843,6 +1004,111 @@ export default function TetapanPage({
                 </button>
               </div>
             )}
+          </section>
+
+          {/* External Attendance Google Sheets Connection (Hybrid Mode) */}
+          <section className="k-card p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-[15px] text-slate-950 flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                  <span>Pautan Google Sheets Kehadiran (Mod Hybrid)</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Guru menanda kehadiran (checkbox P1–P15 + pemicu Hadir Semua) di Google Sheets ini; Dashboard,
+                  Status Unit, RPH &amp; Tab Kehadiran (View-Only) menarik data terus daripadanya.
+                </p>
+              </div>
+              {db.kehadiranMeta?.connected && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Aktif · {db.kehadiranMeta.sheetName || 'Disambung'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={kehadiranUrlInput}
+                onChange={(e) => setKehadiranUrlInput(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/.../edit atau ID fail"
+                className="k-input font-mono text-xs flex-1"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={testingKehadiran || savingKehadiranUrl}
+                  onClick={handleTestKehadiranSheet}
+                  className="k-btn-secondary text-xs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${testingKehadiran ? 'animate-spin' : ''}`} />
+                  <span>{testingKehadiran ? 'Menguji...' : 'Uji Pautan'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingKehadiranUrl || testingKehadiran}
+                  onClick={handleSaveKehadiranSheetUrl}
+                  className="k-btn-primary text-xs"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingKehadiranUrl ? 'Menyimpan...' : 'Simpan'}</span>
+                </button>
+              </div>
+            </div>
+
+            {kehadiranTestInfo && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Disahkan: <strong>{kehadiranTestInfo.sheetName}</strong> · {kehadiranTestInfo.unitCount} unit
+                  ditemui · {kehadiranTestInfo.executedSessions} sesi direkod · Takwim:{' '}
+                  {kehadiranTestInfo.hasTakwim ? 'Ada' : 'Tiada'}. Klik <strong>Simpan</strong> untuk aktifkan.
+                </span>
+                <a
+                  href={kehadiranTestInfo.sheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-emerald-800 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Buka Sheets</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 text-xs text-slate-600 space-y-1.5 leading-relaxed">
+              <div className="font-semibold text-slate-900">
+                Langkah Jana Buku Kerja Google Sheets Kehadiran (16 Unit + Takwim):
+              </div>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>
+                  Cipta 1 fail Google Sheets baharu (cth: <strong>KOKU360_KEHADIRAN_SKSJ_2027</strong>) menggunakan
+                  akaun Google yang sama dengan Sheets Induk.
+                </li>
+                <li>
+                  Buka <strong>Extensions → Apps Script</strong>, tampal keseluruhan kod daripada{' '}
+                  <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                    gas/KehadiranSheet.gs
+                  </code>{' '}
+                  dan simpan.
+                </li>
+                <li>
+                  Jalankan fungsi{' '}
+                  <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                    setupKehadiranWorkbook
+                  </code>{' '}
+                  (bina 16 tab unit + TAKWIM + DASHBOARD + RINGKASAN_SESI), kemudian jalankan{' '}
+                  <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                    syncMuridFromMaster
+                  </code>{' '}
+                  untuk tarik senarai murid induk.
+                </li>
+                <li>
+                  Salin URL fail Google Sheets Kehadiran tersebut ke kotak di atas, klik <strong>Uji Pautan</strong>{' '}
+                  dan <strong>Simpan</strong>!
+                </li>
+              </ol>
+            </div>
           </section>
 
           {/* School Info & Signatories */}
@@ -962,10 +1228,10 @@ export default function TetapanPage({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <label className="k-btn-secondary text-xs py-1.5">
+              <label className={`k-btn-secondary text-xs py-1.5 ${savingSign ? 'opacity-60 pointer-events-none' : ''}`}>
                 <Upload className="w-3.5 h-3.5 text-slate-500" />
-                <span>Muat Naik PNG Tandatangan</span>
-                <input type="file" accept="image/png" onChange={handleSignatureUpload} className="hidden" />
+                <span>{savingSign ? 'Menyimpan...' : 'Muat Naik PNG Tandatangan'}</span>
+                <input type="file" accept="image/png" disabled={savingSign} onChange={handleSignatureUpload} className="hidden" />
               </label>
               {gbSign && (
                 <>
@@ -976,12 +1242,13 @@ export default function TetapanPage({
                   />
                   <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Aktif
+                    Disegerak ke Semua Guru
                   </span>
                   <button
                     type="button"
+                    disabled={savingSign}
                     onClick={clearSignature}
-                    className="text-xs font-semibold text-[#a91d26] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#a91d26] hover:underline cursor-pointer disabled:opacity-50"
                   >
                     Buang
                   </button>

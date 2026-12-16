@@ -1349,7 +1349,7 @@ export async function exportESijilBatch(recipients, meta = {}, tetapan = {}) {
   const popup = prepareIframeDownloadPopup();
   try {
     const bgDataUrl = await getE1BgDataUrl();
-    const gbSignUrl = getGbSignatureDataUrl();
+    const gbSignUrl = String(tetapan?.gb_signature_dataurl || '').trim() || getGbSignatureDataUrl();
     const siriPrefix = meta.siriAwalan || `SKSJ/KOKU/${tetapan.sesi || '2027'}`;
     const tarikhText = formatTarikhBM(meta.tarikh) || meta.tarikh || '-';
 
