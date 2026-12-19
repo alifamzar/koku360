@@ -10,8 +10,8 @@
  *   3. Checkbox Pemicu "HADIR SEMUA" (Baris 3) & "TH SEMUA" (Baris 4) melalui
  *      onEdit(e) — berfungsi di TELEFON BIMBIT (Google Sheets App) & KOMPUTER!
  *   4. Kunci Ketat Sel (applySheetProtections): Guru (Editor) HANYA boleh
- *      tick kotak kehadiran murid/guru (E3:S4, E7:S136, E141:S152) dan isi
- *      nama guru penasihat (C141:D152). Header, nama murid & formula dikunci!
+ *      tick kotak kehadiran murid/guru (E3:S4, E7:S136, E140:S151) dan isi
+ *      nama guru penasihat (C140:D151). Header, nama murid & formula dikunci!
  *   5. Segerak Murid selamat ikut ID_Murid (juga auto-segerak daripada Admin
  *      Tetapan Web melalui gas/Code.gs).
  *
@@ -466,7 +466,14 @@ function buildUnitSheet_(ss, unit) {
   if (String(sheet.getRange(140, 3).getValue() || '').toUpperCase().indexOf('KEHADIRAN GURU') >= 0) {
     prevTeacherStart = 141;
   }
-  var existingTeachers = sheet.getRange(prevTeacherStart, 3, MAX_TEACHERS, 17).getValues();
+  var existingTeachers = sheet.getRange(prevTeacherStart, 3, MAX_TEACHERS, 17).getValues().map(function (row) {
+    var nm = String(row[0] || '').trim().toUpperCase();
+    // Buang baris tajuk hantu jika terbaca secara tidak sengaja semasa naik taraf layout
+    if (nm.indexOf('KEHADIRAN GURU') >= 0 || nm === 'JUMLAH GURU HADIR') {
+      return ['', '', false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
+    }
+    return row;
+  });
 
   // Nyahbeku & bersihkan semua baris lama (termasuk kolum U & baris 155-156 jika naik taraf dari versi lama)
   sheet.setFrozenRows(0);
@@ -654,6 +661,8 @@ function buildUnitSheet_(ss, unit) {
     });
     sheet.getRange(ROW_TEACHER_START, 3, MAX_TEACHERS, 17).setValues(existingTeachers);
   } else {
+    // Pastikan teks tajuk lama pada C140:D151 dibersihkan sepenuhnya supaya tiada baris hantu
+    sheet.getRange(ROW_TEACHER_START, 3, MAX_TEACHERS, 2).clearContent();
     tCheckRange.setValues(tChecks);
   }
 

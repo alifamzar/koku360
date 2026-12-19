@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { SCHOOL_INFO, calcKehadiranPeratus, formatTarikhDMY, getUnitMeta } from '../data/sksjData';
+import { SCHOOL_INFO, formatTarikhDMY, getUnitMeta } from '../data/sksjData';
 import { prepareIframeDownloadPopup, triggerBlobDownload } from './downloadHelper';
 
 function sanitizeSheetName(title, fallback = 'Data') {
@@ -34,8 +34,8 @@ function buildAutoSizedSheet(rows) {
   return ws;
 }
 
-function saveWorkbook(wb, filename) {
-  const popup = prepareIframeDownloadPopup();
+function saveWorkbook(wb, filename, existingPopup = null) {
+  const popup = existingPopup || prepareIframeDownloadPopup();
   const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -67,7 +67,6 @@ export function exportAttendanceExcel(
   sheetTitle = 'Kehadiran',
   minPerjumpaan = SCHOOL_INFO.minPerjumpaan
 ) {
-  const minP = Math.max(1, Number(minPerjumpaan) || SCHOOL_INFO.minPerjumpaan || 12);
   const rows = matrixRows.map((r, idx) => {
     const obj = {
       Bil: idx + 1,
@@ -76,6 +75,7 @@ export function exportAttendanceExcel(
       Unit: r.Unit || '',
     };
     let hadirFromCols = 0;
+    let sesiFromCols = 0;
     let hasCols = false;
     for (let p = 1; p <= 15; p++) {
       const key = `P${p}`;
@@ -83,12 +83,13 @@ export function exportAttendanceExcel(
       const val = r[key] || '';
       obj[key] = val;
       const norm = String(val).trim().toUpperCase();
+      if (norm) sesiFromCols++;
       if (norm === 'H' || norm === 'W') hadirFromCols++;
     }
     const hadir = hasCols ? hadirFromCols : Math.max(0, Number(r.Jumlah_Hadir ?? 0));
+    const jumlahSesi = hasCols ? sesiFromCols : Math.max(0, Number(r.Jumlah_Sesi ?? 0));
     obj.Jumlah_Hadir = hadir;
-    obj.Sasaran_Min = minP;
-    obj['Peratus_Kehadiran (%)'] = calcKehadiranPeratus(hadir, minP);
+    obj.Jumlah_Sesi = jumlahSesi;
     return obj;
   });
   const ws = buildAutoSizedSheet(rows);
@@ -102,34 +103,30 @@ export function exportAttendanceFullYearExcel(
   unitsList,
   allMatrixRows,
   allSessions,
-  minPerjumpaan = SCHOOL_INFO.minPerjumpaan
+  minPerjumpaan = SCHOOL_INFO.minPerjumpaan,
+  existingPopup = null
 ) {
   const minP = Math.max(1, Number(minPerjumpaan) || SCHOOL_INFO.minPerjumpaan || 12);
   const wb = XLSX.utils.book_new();
 
-  // Helaian 1: Rumusan Kelengkapan Semua Unit
+  // Helaian 1: Rumusan Kelengkapan Semua Unit (Jumlah Kehadiran Sahaja — Tiada %)
   const summaryRows = unitsList.map((u, idx) => {
     const unitSessions = allSessions.filter((s) => s.Unit === u.nama);
     const unitMatrix = allMatrixRows.filter((r) => r.Unit === u.nama);
-    const avgPct =
-      unitSessions.length > 0
-        ? Math.round(
-            (unitSessions.reduce((acc, s) => acc + Number(s.Peratus || 0), 0) / unitSessions.length) * 10
-          ) / 10
-        : 0;
+    const totalHadir = unitSessions.reduce((acc, s) => acc + Number(s.Hadir_Murid || 0), 0);
     return {
       Bil: idx + 1,
       Kategori: u.kategori,
       Unit: u.nama,
       Bil_Ahli: unitMatrix.length,
-      Bil_Perjumpaan: unitSessions.length,
+      Sesi_Dilaksana: unitSessions.length,
+      Jumlah_Hadir_Murid: totalHadir,
       [`Status_Min_${minP}`]: unitSessions.length >= minP ? 'LENGKAP' : `KURANG (${unitSessions.length}/${minP})`,
-      Purata_Kehadiran_Pct: avgPct,
     };
   });
   XLSX.utils.book_append_sheet(wb, buildAutoSizedSheet(summaryRows), 'Rumusan_Tahunan');
 
-  // Helaian 2: Semua Rekod Matriks Murid
+  // Helaian 2: Semua Rekod Matriks Murid (Jumlah Sahaja — Tiada %)
   const detailRows = allMatrixRows.map((r, idx) => {
     const obj = {
       Bil: idx + 1,
@@ -139,6 +136,7 @@ export function exportAttendanceFullYearExcel(
       Kelas: r.Kelas || '',
     };
     let hadirFromCols = 0;
+    let sesiFromCols = 0;
     let hasCols = false;
     for (let p = 1; p <= 15; p++) {
       const key = `P${p}`;
@@ -146,17 +144,18 @@ export function exportAttendanceFullYearExcel(
       const val = r[key] || '';
       obj[key] = val;
       const norm = String(val).trim().toUpperCase();
+      if (norm) sesiFromCols++;
       if (norm === 'H' || norm === 'W') hadirFromCols++;
     }
     const hadir = hasCols ? hadirFromCols : Math.max(0, Number(r.Jumlah_Hadir ?? 0));
+    const jumlahSesi = hasCols ? sesiFromCols : Math.max(0, Number(r.Jumlah_Sesi ?? 0));
     obj.Jumlah_Hadir = hadir;
-    obj.Sasaran_Min = minP;
-    obj['Peratus_Kehadiran (%)'] = calcKehadiranPeratus(hadir, minP);
+    obj.Jumlah_Sesi = jumlahSesi;
     return obj;
   });
   XLSX.utils.book_append_sheet(wb, buildAutoSizedSheet(detailRows), 'Matriks_Semua_Unit');
 
-  saveWorkbook(wb, filename);
+  saveWorkbook(wb, filename, existingPopup);
 }
 
 export function exportPenyertaanExcel(filename, records) {

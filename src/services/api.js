@@ -136,6 +136,54 @@ export async function testKehadiranSheetConnection(sheetUrlOrId) {
 }
 
 /**
+ * Tukar URL fail Google Drive kepada pautan imej pratonton (`thumbnail`) untuk paparan <img> di pelayar.
+ */
+export function getDriveImagePreviewUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw || raw.startsWith('data:image/')) return raw;
+  const m1 = raw.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  const m2 = raw.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  const id = m1 ? m1[1] : m2 ? m2[1] : '';
+  return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w800` : raw;
+}
+
+/**
+ * Muat turun semula foto OPR daripada Google Drive sebagai data:image/... base64 melalui GAS
+ * supaya PDF Laporan Aktiviti yang dieksport semula daripada rekod tersimpan sentiasa lengkap bergambar.
+ */
+export async function resolveDriveImages(urls = []) {
+  const list = Array.isArray(urls) ? urls.filter(Boolean).slice(0, 4) : [];
+  if (list.length === 0) return [];
+  const hasRemote = list.some((src) => typeof src === 'string' && !src.startsWith('data:image/'));
+  if (!hasRemote) return list;
+
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    return list.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
+  }
+
+  try {
+    const res = await fetch(gasUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'resolveDriveImages',
+        urls: list,
+        portalPasscode: getSessionPortalPasscode() || PORTAL_PASSCODE,
+      }),
+    });
+    const json = await res.json();
+    if (json && json.ok === true && Array.isArray(json.images)) {
+      return json.images.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
+    }
+  } catch {
+    // Jatuh balik selamat jika pelayan lama belum menyokong resolveDriveImages
+  }
+  return list.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
+}
+
+/**
  * Pengesahan kata laluan Admin di pihak pelayan (tidak lagi dedah admin_passcode dalam bootstrap).
  */
 export async function verifyAdminPasscode(passcode) {

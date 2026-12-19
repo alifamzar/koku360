@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Lock } from 'lucide-react';
 import { PORTAL_PASSCODE } from '../config/appConfig';
 import { SCHOOL_INFO } from '../data/sksjData';
-import { isEmbeddedInIframe } from '../utils/downloadHelper';
+import { isEmbeddedInIframe, isWhatsAppOrInAppBrowser } from '../utils/downloadHelper';
 
 export default function AccessGate({ onUnlock }) {
   const [pin, setPin] = useState('');
@@ -88,11 +88,18 @@ export default function AccessGate({ onUnlock }) {
               )}
             </div>
 
-            <button type="submit" className="k-btn-primary w-full py-2.5 text-sm">
+            <button type="submit" className="k-btn-primary w-full min-h-[44px] py-3 text-sm">
               <span>Masuk Portal</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          {isWhatsAppOrInAppBrowser() && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[11.5px] text-amber-950 leading-relaxed text-center">
+              <strong>Tip WhatsApp:</strong> Tekan <strong>⋮</strong> di kanan atas →{' '}
+              <strong>Open in Chrome / Safari</strong> supaya muat turun PDF &amp; E-Sijil sentiasa lancar.
+            </div>
+          )}
         </div>
 
         <div className="px-6 py-3 bg-slate-50/90 border-t border-slate-100 text-center text-[11px] text-slate-400">

@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   BookOpen,
   CheckCircle2,
@@ -26,7 +27,8 @@ import {
   setPortalUnlocked,
 } from './config/appConfig';
 import { SCHOOL_INFO } from './data/sksjData';
-import { isEmbeddedInIframe } from './utils/downloadHelper';
+import { isEmbeddedInIframe, isWhatsAppOrInAppBrowser } from './utils/downloadHelper';
+import { useConfirm } from './components/ConfirmDialog';
 import AccessGate from './components/AccessGate';
 import DashboardPage from './pages/DashboardPage';
 import KehadiranPage from './pages/KehadiranPage';
@@ -78,6 +80,7 @@ const PAGE_LABELS = {
 };
 
 export default function App() {
+  const confirm = useConfirm();
   const [unlocked, setUnlocked] = useState(() => isPortalUnlocked());
   const [adminUnlocked, setAdminUnlockedState] = useState(() => isAdminUnlocked());
   const [page, setPage] = useState('utama');
@@ -89,6 +92,22 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [waBannerDismissed, setWaBannerDismissed] = useState(false);
+  const hasUnsavedChangesRef = useRef(false);
+
+  const handleDirtyChange = useCallback((dirty) => {
+    hasUnsavedChangesRef.current = Boolean(dirty);
+  }, []);
+
+  useEffect(() => {
+    const onBeforeUnload = (e) => {
+      if (!hasUnsavedChangesRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type, id: Date.now() });
@@ -147,14 +166,33 @@ export default function App() {
     setAdminUnlockedState(false);
   };
 
-  const handleOpenUnitAction = (targetPage, unitName) => {
+  const confirmLeaveIfDirty = async () => {
+    if (!hasUnsavedChangesRef.current) return true;
+    const ok = await confirm({
+      title: 'Perubahan Belum Disimpan',
+      message: 'Anda mempunyai borang yang belum disimpan. Keluar daripada halaman ini tanpa menyimpan?',
+      confirmLabel: 'Keluar Tanpa Simpan',
+      cancelLabel: 'Kembali ke Borang',
+      variant: 'warning',
+    });
+    if (ok) hasUnsavedChangesRef.current = false;
+    return ok;
+  };
+
+  const handleOpenUnitAction = async (targetPage, unitName) => {
+    if (targetPage !== page && !(await confirmLeaveIfDirty())) return;
     setFocusedUnit(unitName);
     setPage(targetPage);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleNavigate = (targetPage) => {
+  const handleNavigate = async (targetPage) => {
+    if (targetPage === page) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    if (!(await confirmLeaveIfDirty())) return;
     setPage(targetPage);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -180,6 +218,7 @@ export default function App() {
 
   const sesi = db?.tetapan?.sesi || SCHOOL_INFO.sesi;
   const inIframe = isEmbeddedInIframe();
+  const isInAppWebView = isWhatsAppOrInAppBrowser();
 
   const renderSidebarNav = () => (
     <div className="flex flex-col h-full bg-[#141c2b] text-slate-200 select-none">
@@ -266,8 +305,12 @@ export default function App() {
         ))}
       </nav>
 
-      {/* Minimal Status Indicator & Controls Footer */}
-      <div className="px-4 py-3 border-t border-white/[0.08] bg-[#101724] flex items-center justify-between gap-2">
+      {/* Minimal Status Indicator & Controls Footer (extra bottom space in Google Sites iframe for floating info badge) */}
+      <div
+        className={`px-4 pt-3 border-t border-white/[0.08] bg-[#101724] flex items-center justify-between gap-2 ${
+          inIframe ? 'pb-11 lg:pb-12' : 'pb-3'
+        }`}
+      >
         <button
           type="button"
           onClick={() => handleNavigate('tetapan')}
@@ -387,6 +430,28 @@ export default function App() {
           )}
         </header>
 
+        {/* WhatsApp / In-App Browser Notice Banner */}
+        {isInAppWebView && !waBannerDismissed && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-7 py-2.5 text-xs text-amber-950 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2 max-w-[1200px]">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                <strong>Dibuka dalam pelayar WhatsApp:</strong> Untuk muat turun PDF, Excel &amp; E-Sijil tanpa
+                gangguan, tekan ikon <strong>3 titik (⋮)</strong> di penjuru kanan atas → pilih{' '}
+                <strong>Buka dalam Chrome / Safari</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWaBannerDismissed(true)}
+              aria-label="Tutup peringatan WhatsApp"
+              className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-100 shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Main Workspace Canvas */}
         <main className="flex-1 w-full max-w-[1260px] mx-auto px-4 sm:px-7 py-6">
           {loading || !db ? (
@@ -419,6 +484,7 @@ export default function App() {
                   myUnits={myUnits}
                   onSaveAction={handleSaveAction}
                   showToast={showToast}
+                  onDirtyChange={handleDirtyChange}
                 />
               )}
               {page === 'fail' && <FailDigitalPage />}
@@ -428,6 +494,7 @@ export default function App() {
                   myUnits={myUnits}
                   onSaveAction={handleSaveAction}
                   showToast={showToast}
+                  onDirtyChange={handleDirtyChange}
                 />
               )}
               {page === 'murid' && (

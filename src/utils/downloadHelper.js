@@ -11,6 +11,15 @@ export function isEmbeddedInIframe() {
   }
 }
 
+export function isWhatsAppOrInAppBrowser() {
+  try {
+    const ua = navigator.userAgent || '';
+    return /\b(WhatsApp|FBAN|FBAV|Instagram|Line|MicroMessenger)\b/i.test(ua);
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeFilename(name, fallback = 'dokumen_koku360') {
   const cleaned = String(name || '')
     .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_')

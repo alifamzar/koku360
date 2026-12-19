@@ -233,6 +233,20 @@ function doPost(e) {
     return jsonResponse_({ ok: true, valid: validAdmin });
   }
 
+  // Baca gambar OPR daripada Google Drive sebagai base64 untuk jana semula PDF (pantas, tanpa LockService)
+  if (action === 'resolveDriveImages') {
+    var reqPortalImg = String(payload.portalPasscode || '').trim();
+    var expectedPortalImg = getStoredPortalPasscode_(ssAuth);
+    if (!reqPortalImg || (reqPortalImg !== expectedPortalImg && reqPortalImg !== getStoredAdminPasscode_(ssAuth))) {
+      return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+    }
+    try {
+      return jsonResponse_({ ok: true, images: resolveDriveImagesBase64_(ssAuth, payload.urls || []) });
+    } catch (imgErr) {
+      return jsonResponse_({ ok: false, error: imgErr.message || String(imgErr) });
+    }
+  }
+
   // Semakan keselamatan pelayan: bezakan tindakan Admin vs tindakan Guru
   var ADMIN_ACTIONS = {
     saveMurid: true,
@@ -1095,6 +1109,60 @@ function saveDataUrlToDrive_(folder, dataUrl, fileName) {
     // Jika polisi domain MOE hadkan sharing awam, kekalkan capaian domain MOE sahaja
   }
   return file.getUrl();
+}
+
+function extractDriveFileId_(urlOrId) {
+  var raw = String(urlOrId || '').trim();
+  if (!raw) return '';
+  var m1 = raw.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (m1) return m1[1];
+  var m2 = raw.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m2) return m2[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(raw)) return raw;
+  return '';
+}
+
+function resolveDriveImagesBase64_(ss, urls) {
+  if (!Array.isArray(urls) || urls.length === 0) return [];
+  // Senarai putih keselamatan: hanya benarkan ID fail yang benar-benar wujud dalam tab Laporan_Aktiviti
+  var allowedIds = {};
+  var lapSheet = ss.getSheetByName('Laporan_Aktiviti');
+  if (lapSheet && lapSheet.getLastRow() > 1) {
+    readObjects_(lapSheet).forEach(function (rec) {
+      if (!isActive_(rec) || !rec.Gambar_JSON) return;
+      try {
+        var arr = JSON.parse(rec.Gambar_JSON);
+        if (Array.isArray(arr)) {
+          arr.forEach(function (u) {
+            var fid = extractDriveFileId_(u);
+            if (fid) allowedIds[fid] = true;
+          });
+        }
+      } catch (e) {}
+    });
+  }
+
+  var out = [];
+  var capped = urls.slice(0, 4);
+  for (var i = 0; i < capped.length; i++) {
+    var item = String(capped[i] || '').trim();
+    if (!item) continue;
+    if (item.indexOf('data:image/') === 0) {
+      out.push(item);
+      continue;
+    }
+    var fid = extractDriveFileId_(item);
+    if (!fid || !allowedIds[fid]) continue;
+    try {
+      var blob = DriveApp.getFileById(fid).getBlob();
+      var mime = blob.getContentType() || 'image/jpeg';
+      if (mime.indexOf('image/') !== 0) mime = 'image/jpeg';
+      out.push('data:' + mime + ';base64,' + Utilities.base64Encode(blob.getBytes()));
+    } catch (err) {
+      // Abaikan gambar yang tidak dapat dibaca tanpa gagal keseluruhan PDF
+    }
+  }
+  return out;
 }
 
 function slug_(str) {

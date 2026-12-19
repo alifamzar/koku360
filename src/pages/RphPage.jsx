@@ -52,7 +52,7 @@ function getCategoryVisual(kategori) {
   return { icon: Trophy, tile: 'bg-[#fdf2f3] text-[#a91d26] border-[#f5cfd3]' };
 }
 
-export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showToast }) {
+export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showToast, onDirtyChange }) {
   const defaultUnit = initialUnit || myUnits[0] || UNITS[0].nama;
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit);
   const [perjumpaan, setPerjumpaan] = useState(1);
@@ -84,6 +84,14 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
   useEffect(() => {
     if (initialUnit) setSelectedUnit(initialUnit);
   }, [initialUnit]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange]);
 
   const unitMeta = getUnitMeta(selectedUnit) || UNITS[0];
   const catVisual = getCategoryVisual(unitMeta.kategori);

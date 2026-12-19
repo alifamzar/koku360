@@ -6,12 +6,12 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   SCHOOL_INFO,
-  calcKehadiranPeratus,
   formatTarikhDMY,
   formatTarikhBM,
   getUnitMeta,
 } from '../data/sksjData';
 import { getGbSignatureDataUrl } from '../config/appConfig';
+import { resolveDriveImages } from '../services/api';
 import { prepareIframeDownloadPopup, sanitizeFilename, triggerBlobDownload } from './downloadHelper';
 
 let cachedLogoAsset = null;
@@ -377,7 +377,8 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
     tetapan
   );
 
-  const head = [['Bil', 'Nama Murid', 'Kelas', ...cols, 'Jum', '% Kehadiran']];
+  const head = [['Bil', 'Nama Murid', 'Kelas', ...cols, 'Jum Hadir']];
+  const executedCount = sortedSessions.length;
   const body = matrixRows.map((r, idx) => {
     const hasSessionCols = cols.some((p) => Object.prototype.hasOwnProperty.call(r, p));
     const hadir = hasSessionCols
@@ -386,7 +387,7 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
           return acc + (v === 'H' || v === 'W' ? 1 : 0);
         }, 0)
       : Math.max(0, Number(r.Jumlah_Hadir ?? 0));
-    const pct = calcKehadiranPeratus(hadir, minP);
+    const sesiTotal = executedCount > 0 ? executedCount : Math.max(0, Number(r.Jumlah_Sesi ?? 0));
 
     return [
       idx + 1,
@@ -396,13 +397,11 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
         const v = String(r[p] || '').trim().toUpperCase();
         return v === 'H' || v === 'W' ? '/' : v || '-';
       }),
-      `${hadir}/${minP}`,
-      `${pct}%`,
+      sesiTotal > 0 ? `${hadir}/${sesiTotal}` : String(hadir),
     ];
   });
 
   const jumColIdx = 3 + cols.length;
-  const pctColIdx = 4 + cols.length;
 
   autoTable(doc, {
     ...formalTableDefaults(),
@@ -410,16 +409,15 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
     margin: { left: 10, right: 10 },
     styles: {
       ...formalTableDefaults().styles,
-      fontSize: maxP > 12 ? 7.0 : 7.6,
+      fontSize: maxP > 12 ? 7.2 : 7.8,
       cellPadding: 1.6,
       halign: 'center',
     },
     columnStyles: {
       0: { cellWidth: 8 },
-      1: { halign: 'left', cellWidth: 62 },
-      2: { halign: 'left', cellWidth: 24 },
-      [jumColIdx]: { cellWidth: 13 },
-      [pctColIdx]: { cellWidth: 22 },
+      1: { halign: 'left', cellWidth: 72 },
+      2: { halign: 'left', cellWidth: 26 },
+      [jumColIdx]: { cellWidth: 18, fontStyle: 'bold' },
     },
     head,
     body,
@@ -430,12 +428,12 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
   doc.setFontSize(7.8);
   doc.setTextColor(40, 40, 40);
   doc.text(
-    `Petunjuk:  / = Hadir   |   TH = Tidak Hadir   |   % Kehadiran berdasarkan min ${minP} perjumpaan (${minP} hadir atau lebih = 100%)`,
+    `Petunjuk:  / = Hadir   |   TH = Tidak Hadir   |   Jumlah Hadir dikira daripada sesi yang dilaksanakan (sasaran min ${minP} perjumpaan).`,
     10,
     y
   );
 
-  // Jadual Ringkasan Sesi & Kehadiran Guru
+  // Jadual Ringkasan Sesi & Kehadiran Guru (Fokus Jumlah Sahaja — Tiada %)
   if (sortedSessions.length > 0) {
     autoTable(doc, {
       ...formalTableDefaults(),
@@ -447,7 +445,7 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
         `P${s.Perjumpaan}`,
         formatTarikhDMY(s.Tarikh) || '-',
         s.Tempat || '-',
-        `${s.Hadir_Murid}/${s.Jumlah_Murid} (${s.Peratus}%)`,
+        `${s.Hadir_Murid}/${s.Jumlah_Murid}`,
         s.Jumlah_Guru || '-',
         s.Guru_Hadir || '-',
       ]),
@@ -480,8 +478,14 @@ export async function exportAttendanceUnitPdf(unitName, sessions, matrixRows, te
   }
 }
 
-export async function exportAttendanceFullYearPdf(unitsList, allSessions, allMatrixRows, tetapan = {}) {
-  const popup = prepareIframeDownloadPopup();
+export async function exportAttendanceFullYearPdf(
+  unitsList,
+  allSessions,
+  allMatrixRows,
+  tetapan = {},
+  existingPopup = null
+) {
+  const popup = existingPopup || prepareIframeDownloadPopup();
   try {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
     const minP = Math.max(1, Number(tetapan?.min_perjumpaan || SCHOOL_INFO.minPerjumpaan || 12));
@@ -497,18 +501,15 @@ export async function exportAttendanceFullYearPdf(unitsList, allSessions, allMat
     const summaryBody = unitsList.map((u, idx) => {
       const uSessions = allSessions.filter((s) => s.Unit === u.nama);
       const uMatrix = allMatrixRows.filter((r) => r.Unit === u.nama);
-      const avg =
-        uSessions.length > 0
-          ? (uSessions.reduce((a, b) => a + Number(b.Peratus || 0), 0) / uSessions.length).toFixed(1)
-          : '0.0';
+      const totalHadir = uSessions.reduce((a, b) => a + Number(b.Hadir_Murid || 0), 0);
       return [
         idx + 1,
         u.kategori,
         u.nama,
         uMatrix.length,
         `${uSessions.length} / ${minP}`,
+        totalHadir.toLocaleString('ms-MY'),
         uSessions.length >= minP ? 'LENGKAP' : 'BELUM LENGKAP',
-        `${avg}%`,
       ];
     });
 
@@ -516,7 +517,7 @@ export async function exportAttendanceFullYearPdf(unitsList, allSessions, allMat
       ...formalTableDefaults(),
       startY,
       margin: { left: 14, right: 14 },
-      head: [['Bil', 'Kategori', 'Nama Unit', 'Bil. Ahli', 'Perjumpaan', `Status Min ${minP}`, 'Purata Kehadiran']],
+      head: [['Bil', 'Kategori', 'Nama Unit', 'Bil. Ahli', 'Sesi Dilaksana', 'Jumlah Hadir', `Status Min ${minP}`]],
       body: summaryBody,
     });
 
@@ -580,7 +581,10 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
       images = JSON.parse(laporan.Gambar_JSON || '[]');
     } catch {}
   }
-  const embeddable = images.filter((src) => typeof src === 'string' && src.startsWith('data:image/')).slice(0, 4);
+  const resolvedImages = await resolveDriveImages(images);
+  const embeddable = resolvedImages
+    .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
+    .slice(0, 4);
 
   let curY = (doc.lastAutoTable?.finalY || 140) + 6;
   if (embeddable.length > 0) {

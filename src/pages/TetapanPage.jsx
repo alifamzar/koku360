@@ -642,8 +642,8 @@ export default function TetapanPage({
           </div>
         </div>
 
-        {/* Clean Pill Tab Strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {/* Clean Pill Tab Strip (flex-wrap for 360px/390px mobile without right-edge clipping) */}
+        <div className="flex flex-wrap items-center gap-2 pb-1">
           {[
             { id: 'murid', label: 'Pengurusan Murid', icon: Users, count: students.length },
             { id: 'sistem', label: 'Konfigurasi Portal', icon: Settings },
@@ -655,7 +655,7 @@ export default function TetapanPage({
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs sm:text-[13px] whitespace-nowrap transition cursor-pointer inline-flex items-center gap-2 border ${
+                className={`min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-xl text-xs sm:text-[13px] whitespace-nowrap transition cursor-pointer inline-flex items-center gap-2 border ${
                   active
                     ? 'bg-[#a91d26] text-white border-[#a91d26] font-semibold shadow-xs'
                     : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50 hover:text-slate-950 font-medium'
