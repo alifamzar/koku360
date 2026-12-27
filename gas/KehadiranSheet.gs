@@ -7,10 +7,11 @@
  *      dan RINGKASAN_SESI (dibaca pantas oleh Web Koku360).
  *   2. Fokus bersih pada JUMLAH KEHADIRAN (tiada % PAJSK, tiada Tempat/Masa —
  *      Tempat & Masa diisi terus oleh guru dalam borang web RPH).
- *   3. Checkbox Pemicu "HADIR SEMUA" (Baris 3) & "TH SEMUA" (Baris 4) melalui
- *      onEdit(e) — berfungsi di TELEFON BIMBIT (Google Sheets App) & KOMPUTER!
+ *   3. Checkbox Pemicu "HADIR SEMUA" (Baris 3) melalui onEdit(e) — berfungsi
+ *      di TELEFON BIMBIT (Google Sheets App) & KOMPUTER! (Pemicu "TH SEMUA"
+ *      dibuang untuk mengelakkan guru tersalah kosongkan rekod kehadiran.)
  *   4. Kunci Ketat Sel (applySheetProtections): Guru (Editor) HANYA boleh
- *      tick kotak kehadiran murid/guru (E3:S4, E7:S136, E140:S151) dan isi
+ *      tick kotak kehadiran murid/guru (E3:S3, E7:S136, E140:S151) dan isi
  *      nama guru penasihat (C140:D151). Header, nama murid & formula dikunci!
  *   5. Segerak Murid selamat ikut ID_Murid (juga auto-segerak daripada Admin
  *      Tetapan Web melalui gas/Code.gs).
@@ -33,7 +34,7 @@ var MIN_PERJUMPAAN = 12;
 var ROW_BANNER = 1;
 var ROW_KPI = 2;
 var ROW_TRIGGER_ALL_H = 3;
-var ROW_TRIGGER_ALL_TH = 4;
+var ROW_HIDDEN_GAP = 4; // Baris 4 dikosongkan & disembunyikan (kekalkan baris 5..152 serasi gas/Code.gs)
 var ROW_HDR_TOP = 5;
 var ROW_HDR_DATE = 6;
 var ROW_STUDENT_START = 7;
@@ -95,13 +96,14 @@ function onOpen() {
 
 /**
  * ============================================================================
- * SIMPLE TRIGGER: CHECKBOX PEMICU HADIR SEMUA / TH SEMUA (TELEFON & LAPTOP!)
+ * SIMPLE TRIGGER: CHECKBOX PEMICU HADIR SEMUA (TELEFON & LAPTOP!)
  * ============================================================================
  * Berfungsi terus dalam aplikasi Google Sheets Android/iOS & pelayar PC
  * TANPA perlu guru menekan sebarang kebenaran (Authorize)!
  */
 function onEdit(e) {
   if (!e || !e.range) return;
+  if (e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
   var sheet = e.range.getSheet();
   var unitMeta = UNIT_TAB_SET[sheet.getName()];
   if (!unitMeta) return;
@@ -109,14 +111,13 @@ function onEdit(e) {
   var row = e.range.getRow();
   var col = e.range.getColumn();
 
-  // Hanya bertindak balas pada Baris 3 (HADIR SEMUA) atau Baris 4 (TH SEMUA) di kolum E..S (P1..P15)
-  if ((row !== ROW_TRIGGER_ALL_H && row !== ROW_TRIGGER_ALL_TH) || col < COL_P_START || col > COL_P_END) {
+  // Hanya bertindak balas pada Baris 3 (HADIR SEMUA) di kolum E..S (P1..P15)
+  if (row !== ROW_TRIGGER_ALL_H || col < COL_P_START || col > COL_P_END) {
     return;
   }
 
   if (e.value !== 'TRUE' && e.range.getValue() !== true) return;
 
-  var targetVal = (row === ROW_TRIGGER_ALL_H);
   var names = sheet.getRange(ROW_STUDENT_START, 3, MAX_STUDENTS, 1).getValues();
   var updated = [];
   var countAffected = 0;
@@ -124,7 +125,7 @@ function onEdit(e) {
   for (var i = 0; i < MAX_STUDENTS; i++) {
     var hasName = String(names[i][0] || '').trim() !== '';
     if (hasName) {
-      updated.push([targetVal]);
+      updated.push([true]);
       countAffected++;
     } else {
       updated.push([false]);
@@ -312,7 +313,7 @@ function syncMuridFromMaster() {
  * KUNCI KETAT SEL (STRICT SHEET PROTECTION + UNPROTECTED RANGES)
  * ============================================================================
  * Guru (Editor) HANYA dibenarkan menyunting:
- *   - E3:S4       (Checkbox pemicu HADIR SEMUA & TH SEMUA)
+ *   - E3:S3       (Checkbox pemicu HADIR SEMUA sahaja)
  *   - E7:S136     (Checkbox kehadiran murid P1–P15)
  *   - C140:D151   (Nama & Peranan Guru Penasihat)
  *   - E140:S151   (Checkbox kehadiran guru penasihat P1–P15)
@@ -360,7 +361,7 @@ function applySheetProtections() {
 
     var prot = sh.protect().setDescription('Guru hanya dibenarkan tick kehadiran & isi nama guru penasihat.');
     prot.setUnprotectedRanges([
-      sh.getRange(ROW_TRIGGER_ALL_H, COL_P_START, 2, 15),           // E3:S4 (Pemicu Hadir/TH Semua)
+      sh.getRange(ROW_TRIGGER_ALL_H, COL_P_START, 1, 15),            // E3:S3 (Pemicu Hadir Semua sahaja)
       sh.getRange(ROW_STUDENT_START, COL_P_START, MAX_STUDENTS, 15), // E7:S136 (Checkbox Murid)
       sh.getRange(ROW_TEACHER_START, 3, MAX_TEACHERS, 17)            // C140:S151 (Nama Guru + Peranan + Checkbox Guru)
     ]);
@@ -453,7 +454,7 @@ function buildTakwimSheet_(ss) {
 function buildUnitSheet_(ss, unit) {
   var sheet = ss.getSheetByName(unit.tab) || ss.insertSheet(unit.tab);
   sheet.setTabColor(unit.color);
-  ensureDimensions_(sheet, ROW_TEACHER_SUM + 5, COL_TOTAL);
+  ensureDimensions_(sheet, ROW_TEACHER_SUM + 6, COL_TOTAL);
 
   // Simpan nama murid & tanda kehadiran sedia ada (elak hilang data apabila format semula!)
   var existingStudents = sheet.getRange(ROW_STUDENT_START, 2, MAX_STUDENTS, 18).getValues();
@@ -480,6 +481,7 @@ function buildUnitSheet_(ss, unit) {
   sheet.setFrozenColumns(0);
   var clearRows = Math.max(sheet.getMaxRows(), ROW_TEACHER_SUM + 6);
   var clearCols = Math.max(sheet.getMaxColumns(), 21);
+  sheet.showRows(ROW_HIDDEN_GAP);
   sheet.getRange(1, 1, clearRows, clearCols).breakApart().clearFormat().clearDataValidations();
   sheet.clearConditionalFormatRules();
 
@@ -519,7 +521,7 @@ function buildUnitSheet_(ss, unit) {
   sheet.getRange('S2:T2').merge().setFormula('=COUNTA(C' + ROW_TEACHER_START + ':C' + ROW_TEACHER_END + ') & " orang"').setFontWeight('bold').setFontColor('#0f172a').setHorizontalAlignment('left');
   sheet.setRowHeight(2, 26);
 
-  // --- ROW 3 & 4: CHECKBOX PEMICU 1-KLIK (HADIR SEMUA & TH SEMUA) ---
+  // --- ROW 3: CHECKBOX PEMICU 1-KLIK (HADIR SEMUA SAHAJA) ---
   sheet.getRange('A3:D3').merge()
     .setValue('HADIR SEMUA (Tanda kotak di bawah P1–P15 →)')
     .setBackground('#ecfdf5').setFontColor('#065f46').setFontWeight('bold').setFontSize(9)
@@ -528,13 +530,9 @@ function buildUnitSheet_(ss, unit) {
   sheet.getRange('T3').setValue('1-Klik').setBackground('#ecfdf5').setFontColor('#047857').setFontSize(8.5).setFontStyle('italic').setHorizontalAlignment('center').setVerticalAlignment('middle');
   sheet.setRowHeight(3, 24);
 
-  sheet.getRange('A4:D4').merge()
-    .setValue('KOSONGKAN / TH SEMUA (Tanda kotak →)')
-    .setBackground('#fef2f2').setFontColor('#991b1b').setFontWeight('bold').setFontSize(9)
-    .setHorizontalAlignment('right').setVerticalAlignment('middle');
-  sheet.getRange('E4:S4').insertCheckboxes().setValue(false).setBackground('#fef2f2').setHorizontalAlignment('center');
-  sheet.getRange('T4').setValue('Pemicu').setBackground('#fef2f2').setFontColor('#b91c1c').setFontSize(8.5).setFontStyle('italic').setHorizontalAlignment('center').setVerticalAlignment('middle');
-  sheet.setRowHeight(4, 24);
+  // --- ROW 4: DIKOSONGKAN & DISEMBUNYIKAN (pemicu TH SEMUA dibuang demi keselamatan data; baris 5..152 kekal serasi Code.gs) ---
+  sheet.getRange(ROW_HIDDEN_GAP, 1, 1, COL_TOTAL).clearContent();
+  sheet.setRowHeight(ROW_HIDDEN_GAP, 4);
 
   // --- ROW 5 & 6: HEADER JADUAL UTAMA (20 KOLUM: A..T) ---
   sheet.getRange('A5:A6').merge().setValue('BIL');
@@ -709,6 +707,7 @@ function buildUnitSheet_(ss, unit) {
 
   sheet.setFrozenRows(ROW_HDR_DATE);
   sheet.setFrozenColumns(4);
+  sheet.hideRows(ROW_HIDDEN_GAP);
 }
 
 /* ============================================================================
