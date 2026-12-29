@@ -9,6 +9,7 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Info,
   Loader2,
   RefreshCw,
   Search,
@@ -26,9 +27,8 @@ import {
   getUnitMeta,
 } from '../data/sksjData';
 import { fetchUnitAttendance } from '../services/api';
-import { prepareIframeDownloadPopup } from '../utils/downloadHelper';
-import { exportAttendanceFullYearPdf, exportAttendanceUnitPdf } from '../utils/pdfEngine';
-import { exportAttendanceExcel, exportAttendanceFullYearExcel } from '../utils/exportExcel';
+import { exportAttendanceUnitPdf } from '../utils/pdfEngine';
+import { exportAttendanceExcel } from '../utils/exportExcel';
 
 const PAGE_SIZE = 50;
 
@@ -111,10 +111,7 @@ export default function KehadiranPage({
   const [loadingUnit, setLoadingUnit] = useState(false);
   const [unitError, setUnitError] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
-  const [exportingFullYear, setExportingFullYear] = useState(''); // '' | 'pdf' | 'excel'
-  const [fullYearProgress, setFullYearProgress] = useState(0);
   const fetchSeqRef = useRef(0);
-  const fullYearCacheRef = useRef(null);
 
   useEffect(() => {
     if (initialUnit) {
@@ -165,10 +162,6 @@ export default function KehadiranPage({
   );
 
   useEffect(() => {
-    fullYearCacheRef.current = null;
-  }, [db]);
-
-  useEffect(() => {
     setPageIdx(1);
     setQuery('');
     setTakwimCat(unitMeta.kategori);
@@ -178,7 +171,6 @@ export default function KehadiranPage({
 
   const handleManualRefresh = async () => {
     setRefreshingAll(true);
-    fullYearCacheRef.current = null;
     try {
       await loadUnitDetail(selectedUnit, true);
       if (onReload) await onReload(true);
@@ -187,91 +179,6 @@ export default function KehadiranPage({
       showToast?.(err?.message || 'Gagal mengemas kini data kehadiran.', 'error');
     } finally {
       setRefreshingAll(false);
-    }
-  };
-
-  const collectFullYearAttendanceData = async () => {
-    if (fullYearCacheRef.current) return fullYearCacheRef.current;
-
-    const allSessions = [];
-    const allMatrixRows = [];
-    let completed = 0;
-    setFullYearProgress(0);
-
-    // Kumpul matriks 16 unit secara berkelompok (4 selari) agar pantas & selamat bagi had GAS
-    const queue = [...UNITS];
-    const worker = async () => {
-      while (queue.length > 0) {
-        const u = queue.shift();
-        if (!u) return;
-        const data = await fetchUnitAttendance(u.nama, false, db);
-        if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
-        if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
-          allMatrixRows.push(...data.matrix);
-        } else {
-          // Jatuh balik senarai ahli unit daripada pangkalan data induk jika tab masih kosong
-          (db.murid || [])
-            .filter(
-              (m) =>
-                m.Unit_Beruniform === u.nama ||
-                m.Kelab_Persatuan === u.nama ||
-                m.Sukan_Permainan === u.nama
-            )
-            .forEach((m) => {
-              allMatrixRows.push({
-                Key_ID: `${m.ID_Murid}__${u.nama}`,
-                ID_Murid: m.ID_Murid,
-                Nama: m.Nama,
-                Kelas: m.Kelas,
-                Kategori: u.kategori,
-                Unit: u.nama,
-                Jumlah_Hadir: 0,
-                Jumlah_Sesi: 0,
-              });
-            });
-        }
-        completed++;
-        setFullYearProgress(completed);
-      }
-    };
-
-    await Promise.all(Array.from({ length: 4 }, () => worker()));
-    const result = { allSessions, allMatrixRows };
-    fullYearCacheRef.current = result;
-    return result;
-  };
-
-  const handleFullYearExport = async (type) => {
-    if (exportingFullYear) return;
-    const popup = prepareIframeDownloadPopup();
-    setExportingFullYear(type);
-    try {
-      const { allSessions, allMatrixRows } = await collectFullYearAttendanceData();
-      const sesi = db.tetapan?.sesi || '2027';
-      if (type === 'pdf') {
-        await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, db.tetapan, popup);
-      } else {
-        await exportAttendanceFullYearExcel(
-          `Kehadiran_Penuh_Koku_SKSJ_${sesi}`,
-          UNITS,
-          allMatrixRows,
-          allSessions,
-          minP,
-          popup
-        );
-      }
-      showToast?.(
-        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Penuh 16 Unit berjaya dijana.`,
-        'success'
-      );
-    } catch (err) {
-      try {
-        popup?.close();
-      } catch {}
-      showToast?.(err?.message || 'Gagal menjana eksport penuh 16 unit.', 'error');
-    } finally {
-      setExportingFullYear('');
-      setFullYearProgress(0);
     }
   };
 
@@ -375,7 +282,7 @@ export default function KehadiranPage({
     <div className="space-y-5">
       {/* Eyebrow & Clear 2-Tab Navigation Strip */}
       <div className="space-y-3">
-        <div className="k-eyebrow">Pengurusan Mingguan · Mod View &amp; Google Sheets</div>
+        <div className="k-eyebrow">Pengurusan Mingguan</div>
 
         <div
           role="tablist"
@@ -471,12 +378,6 @@ export default function KehadiranPage({
                 <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${catVisual.badge}`}>
                   {unitMeta.kategori}
                 </span>
-                {isExternalConnected && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
-                    <CheckCircle2 className="w-3 h-3" />
-                    Google Sheets Aktif
-                  </span>
-                )}
               </div>
               <select
                 aria-label="Pilih Unit Kokurikulum"
@@ -804,6 +705,13 @@ export default function KehadiranPage({
               </div>
             </div>
 
+            <div className="px-5 sm:px-6 py-2.5 bg-sky-50/75 border-b border-sky-100 flex items-start gap-2 text-xs text-sky-900">
+              <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                <strong className="font-semibold">Makluman:</strong> Sekiranya terdapat murid baharu masuk atau nama murid tiada dalam senarai, sila rujuk <strong>Setiausaha Kokurikulum</strong>.
+              </p>
+            </div>
+
             {filteredMatrix.length === 0 ? (
               <div className="p-10 text-center text-slate-500 space-y-1.5">
                 <Users className="w-6 h-6 mx-auto text-slate-400" />
@@ -988,12 +896,12 @@ export default function KehadiranPage({
             </section>
           )}
 
-          {/* Unit & Full-Year Export Bar (Bottom) */}
-          <section className="k-card px-5 sm:px-6 py-4 space-y-4">
+          {/* Unit Export Bar (Bottom) */}
+          <section className="k-card px-5 sm:px-6 py-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Eksport Rekod Rasmi Unit (B1)
+                  Eksport Rekod Rasmi Unit
                 </div>
                 <div className="text-sm font-semibold text-slate-800 leading-snug mt-0.5">
                   {selectedUnit} · {sessions.length} sesi direkod
@@ -1018,54 +926,6 @@ export default function KehadiranPage({
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
                   <span>Excel Unit</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="pt-3.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Eksport Penuh Hujung Tahun (Semua 16 Unit)
-                </div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  Gabungkan rumusan dan matriks kehadiran kesemua 16 unit dalam 1 fail PDF atau Excel rasmi.
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={Boolean(exportingFullYear)}
-                  onClick={() => handleFullYearExport('pdf')}
-                  className="k-btn-primary min-h-[44px] text-xs py-2.5 px-3.5"
-                >
-                  {exportingFullYear === 'pdf' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {exportingFullYear === 'pdf'
-                      ? `Menjana PDF (${fullYearProgress}/${UNITS.length})...`
-                      : 'PDF Penuh 16 Unit'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(exportingFullYear)}
-                  onClick={() => handleFullYearExport('excel')}
-                  className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
-                >
-                  {exportingFullYear === 'excel' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
-                  ) : (
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-                  )}
-                  <span>
-                    {exportingFullYear === 'excel'
-                      ? `Menjana Excel (${fullYearProgress}/${UNITS.length})...`
-                      : 'Excel Penuh 16 Unit'}
-                  </span>
                 </button>
               </div>
             </div>

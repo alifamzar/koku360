@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
   FileSpreadsheet,
   KeyRound,
+  Loader2,
   Lock,
   Plus,
   RefreshCw,
@@ -31,6 +33,7 @@ import {
   setGbSignatureDataUrl,
 } from '../config/appConfig';
 import {
+  fetchUnitAttendance,
   resetDemoDb,
   testGasConnection,
   testKehadiranSheetConnection,
@@ -45,7 +48,9 @@ import {
   formatSaveTime,
 } from '../components/SaveProgressBanner';
 import { useConfirm } from '../components/ConfirmDialog';
-import { isEmbeddedInIframe } from '../utils/downloadHelper';
+import { isEmbeddedInIframe, prepareIframeDownloadPopup } from '../utils/downloadHelper';
+import { exportAttendanceFullYearPdf } from '../utils/pdfEngine';
+import { exportAttendanceFullYearExcel } from '../utils/exportExcel';
 
 export default function TetapanPage({
   db,
@@ -89,6 +94,15 @@ export default function TetapanPage({
   });
   const [savingSign, setSavingSign] = useState(false);
   const [studentPage, setStudentPage] = useState(1);
+  const [exportingFullYear, setExportingFullYear] = useState(''); // '' | 'pdf' | 'excel'
+  const [fullYearProgress, setFullYearProgress] = useState(0);
+  const fullYearCacheRef = useRef(null);
+
+  const minP = Math.min(15, Math.max(1, Number(tetapan.min_perjumpaan || 12)));
+
+  useEffect(() => {
+    fullYearCacheRef.current = null;
+  }, [db]);
 
   useEffect(() => {
     setKehadiranUrlInput(tetapan.kehadiran_sheet_url || tetapan.kehadiran_sheet_id || '');
@@ -538,6 +552,91 @@ export default function TetapanPage({
     showToast('Data Mod Demo telah diset semula.', 'success');
   };
 
+  const collectFullYearAttendanceData = async () => {
+    if (fullYearCacheRef.current) return fullYearCacheRef.current;
+
+    const allSessions = [];
+    const allMatrixRows = [];
+    let completed = 0;
+    setFullYearProgress(0);
+
+    // Kumpul matriks 16 unit secara berkelompok (4 selari) agar pantas & selamat bagi had GAS
+    const queue = [...UNITS];
+    const worker = async () => {
+      while (queue.length > 0) {
+        const u = queue.shift();
+        if (!u) return;
+        const data = await fetchUnitAttendance(u.nama, false, db);
+        if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
+        if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
+          allMatrixRows.push(...data.matrix);
+        } else {
+          // Jatuh balik senarai ahli unit daripada pangkalan data induk jika tab masih kosong
+          (db.murid || [])
+            .filter(
+              (m) =>
+                m.Unit_Beruniform === u.nama ||
+                m.Kelab_Persatuan === u.nama ||
+                m.Sukan_Permainan === u.nama
+            )
+            .forEach((m) => {
+              allMatrixRows.push({
+                Key_ID: `${m.ID_Murid}__${u.nama}`,
+                ID_Murid: m.ID_Murid,
+                Nama: m.Nama,
+                Kelas: m.Kelas,
+                Kategori: u.kategori,
+                Unit: u.nama,
+                Jumlah_Hadir: 0,
+                Jumlah_Sesi: 0,
+              });
+            });
+        }
+        completed++;
+        setFullYearProgress(completed);
+      }
+    };
+
+    await Promise.all(Array.from({ length: 4 }, () => worker()));
+    const result = { allSessions, allMatrixRows };
+    fullYearCacheRef.current = result;
+    return result;
+  };
+
+  const handleFullYearExport = async (type) => {
+    if (exportingFullYear) return;
+    const popup = prepareIframeDownloadPopup();
+    setExportingFullYear(type);
+    try {
+      const { allSessions, allMatrixRows } = await collectFullYearAttendanceData();
+      const sesi = tetapan.sesi || '2027';
+      if (type === 'pdf') {
+        await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, db.tetapan, popup);
+      } else {
+        await exportAttendanceFullYearExcel(
+          `Kehadiran_Penuh_Koku_SKSJ_${sesi}`,
+          UNITS,
+          allMatrixRows,
+          allSessions,
+          minP,
+          popup
+        );
+      }
+      showToast(
+        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Penuh 16 Unit berjaya dijana.`,
+        'success'
+      );
+    } catch (err) {
+      try {
+        popup?.close();
+      } catch {}
+      showToast(err?.message || 'Gagal menjana eksport penuh 16 unit.', 'error');
+    } finally {
+      setExportingFullYear('');
+      setFullYearProgress(0);
+    }
+  };
+
   // Gate: Require separate Admin password before entering Tetapan Sistem
   if (!adminUnlocked) {
     return (
@@ -927,6 +1026,60 @@ export default function TetapanPage({
       {/* TAB 2: KONFIGURASI PORTAL */}
       {activeTab === 'sistem' && (
         <div className="space-y-6 max-w-4xl">
+          {/* Eksport Penuh Kehadiran Hujung Tahun (Semua 16 Unit — Admin Sahaja) */}
+          <section className="k-card p-5 sm:p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Admin Sahaja · Laporan Kehadiran
+                </div>
+                <h2 className="font-bold text-[15px] text-slate-950">
+                  Eksport Penuh Hujung Tahun (Semua 16 Unit)
+                </h2>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Gabungkan rumusan dan matriks kehadiran kesemua 16 unit kokurikulum dalam 1 fail PDF atau Excel rasmi.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={Boolean(exportingFullYear)}
+                  onClick={() => handleFullYearExport('pdf')}
+                  className="k-btn-primary min-h-[44px] text-xs py-2.5 px-3.5"
+                >
+                  {exportingFullYear === 'pdf' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {exportingFullYear === 'pdf'
+                      ? `Menjana PDF (${fullYearProgress}/${UNITS.length})...`
+                      : 'PDF Penuh 16 Unit'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(exportingFullYear)}
+                  onClick={() => handleFullYearExport('excel')}
+                  className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
+                >
+                  {exportingFullYear === 'excel' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                  ) : (
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                  )}
+                  <span>
+                    {exportingFullYear === 'excel'
+                      ? `Menjana Excel (${fullYearProgress}/${UNITS.length})...`
+                      : 'Excel Penuh 16 Unit'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+
           {/* GAS Connection */}
           <section className="k-card p-5 sm:p-6 space-y-4">
             <div>

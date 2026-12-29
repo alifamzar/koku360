@@ -373,7 +373,7 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
   const startY = await drawFormalHeader(
     doc,
     'REKOD KEHADIRAN KOKURIKULUM MURID & GURU',
-    `UNIT: ${unitName} · SESI ${tetapan.sesi || SCHOOL_INFO.sesi} · PERJUMPAAN SELESAI: ${sortedSessions.length} (MIN ${minP})`,
+    `UNIT: ${unitName} · SESI ${tetapan.sesi || SCHOOL_INFO.sesi} · PERJUMPAAN DILAKSANAKAN: ${sortedSessions.length}`,
     tetapan
   );
 
