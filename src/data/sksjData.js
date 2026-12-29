@@ -15,8 +15,6 @@ export const SCHOOL_INFO = {
   pkKoku: 'ENCIK UMAR DANI BIN AHMAD',
   minPerjumpaan: 12,
   maxPerjumpaan: 15,
-  pajsk2026Url:
-    'https://script.google.com/a/macros/moe-dl.edu.my/s/AKfycbxjTTafOGL2ZvqkCwmlekb1g-NSGLbKbxgU56poqt95MUp2DC5Ex_qymsS2yJSiyWzM/exec',
   senaraiSemakFailUrl:
     'https://docs.google.com/document/d/1Bh4PngxcWuMsqSGGCyGi5H8fC0il_M9OERIeZXwOFUs/edit?usp=sharing',
 };
@@ -234,18 +232,6 @@ export const SUKAN_SEKOLAH_DRIVE = {
   2024: 'https://drive.google.com/drive/folders/1YQ4Y8iF3siH0pNWvVaLnAm0bL7aEVmBA',
 };
 
-export const SENARAI_SEMAK_FAIL = [
-  'Carta Organisasi & Senarai Guru Penasihat Sesi Semasa',
-  'Perlembagaan Unit Kokurikulum (Versi Tahun Semasa)',
-  'Senarai AJK Murid & Minit Mesyuarat Agung',
-  'Rancangan Tahunan & Carta Gantt Aktiviti (Min 12 Perjumpaan)',
-  'Rekod Kehadiran Ahli & Guru Penasihat (Eksport Penuh)',
-  'Kompilasi RPH & Laporan Mingguan (P1–P12/P15)',
-  'Analisis SWOT (Fasa 1: P1–4, Fasa 2: P5–8, Fasa 3: P9–12)',
-  'Rekod Penyertaan, Pencapaian & Laporan Pertandingan Peringkat Sekolah',
-  'Laporan Tahunan Unit Kokurikulum (Selaras dengan RPH Sebenar)',
-];
-
 export const JAWATAN_AJK_TEMPLATE = [
   // Tahun 6
   { key: 'PENGERUSI6', tahun: '6', jawatan: 'Pengerusi Tahun 6' },
@@ -275,8 +261,6 @@ export const JAWATAN_AJK_TEMPLATE = [
   { key: 'AJK14', tahun: '4', jawatan: 'Ahli Jawatankuasa Tahun 4 (1)' },
   { key: 'AJK24', tahun: '4', jawatan: 'Ahli Jawatankuasa Tahun 4 (2)' },
 ];
-
-export const JAWATAN_AJK = JAWATAN_AJK_TEMPLATE.map((item) => item.jawatan);
 
 export const FASA_SWOT = [
   'Fasa 1 (Perjumpaan 1 - 4)',
@@ -315,7 +299,7 @@ export const MASA_PRESETS = [
   '2.00 p.m. - 4.00 p.m.',
 ];
 
-export const HARI_BM = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
+const HARI_BM = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
 
 export function getHariFromDate(isoDate) {
   if (!isoDate) return '';
@@ -373,7 +357,6 @@ export function buildDemoSeedData() {
     { kelas: '4 Gemilang', tahun: '4' },
   ];
 
-  const ubUnits = UNITS.filter((u) => u.kategori === 'Unit Beruniform').map((u) => u.nama);
   const kpUnits = UNITS.filter((u) => u.kategori === 'Kelab & Persatuan').map((u) => u.nama);
   const spUnits = UNITS.filter((u) => u.kategori === 'Sukan & Permainan').map((u) => u.nama);
 

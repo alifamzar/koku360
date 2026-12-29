@@ -1,18 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Search } from 'lucide-react';
-import { UNITS } from '../data/sksjData';
+import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
+import { CATEGORIES, UNITS } from '../data/sksjData';
 import { exportStudentListPdf } from '../utils/pdfEngine';
 import { exportStudentsExcel } from '../utils/exportExcel';
 
 const PAGE_SIZE = 50;
 
-export default function SenaraiMuridPage({ db, initialUnit }) {
+export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
   const [viewMode, setViewMode] = useState(initialUnit ? 'unit' : 'semua');
   const [selectedUnit, setSelectedUnit] = useState(initialUnit || UNITS[0].nama);
   const [selectedKelas, setSelectedKelas] = useState('Semua');
   const [selectedTahun, setSelectedTahun] = useState('Semua');
   const [query, setQuery] = useState('');
   const [pageIdx, setPageIdx] = useState(1);
+  const [exportingType, setExportingType] = useState('');
 
   useEffect(() => {
     if (initialUnit) {
@@ -197,9 +198,9 @@ export default function SenaraiMuridPage({ db, initialUnit }) {
                   onChange={(e) => setSelectedUnit(e.target.value)}
                   className="k-input py-1.5 text-xs font-semibold"
                 >
-                  {['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'].map((cat) => (
-                    <optgroup key={cat} label={cat}>
-                      {UNITS.filter((u) => u.kategori === cat).map((u) => (
+                  {CATEGORIES.map((cat) => (
+                    <optgroup key={cat.id} label={cat.label}>
+                      {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                         <option key={u.id} value={u.nama}>
                           {u.nama}
                         </option>
@@ -309,29 +310,53 @@ export default function SenaraiMuridPage({ db, initialUnit }) {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={filtered.length === 0}
-            onClick={() =>
-              exportStudentListPdf(
-                'SENARAI NAMA MURID KOKURIKULUM',
-                exportSubtitle,
-                filtered,
-                db.tetapan,
-                viewMode === 'unit' ? 'unit' : 'kelas'
-              )
-            }
+            disabled={filtered.length === 0 || Boolean(exportingType)}
+            onClick={async () => {
+              setExportingType('pdf');
+              try {
+                await exportStudentListPdf(
+                  'SENARAI NAMA MURID KOKURIKULUM',
+                  exportSubtitle,
+                  filtered,
+                  db.tetapan,
+                  viewMode === 'unit' ? 'unit' : 'kelas'
+                );
+              } catch (err) {
+                showToast?.(err?.message || 'Gagal menjana PDF senarai murid.', 'error');
+              } finally {
+                setExportingType('');
+              }
+            }}
             className="k-btn-secondary text-xs py-2 px-3.5"
           >
-            <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-            <span>Export PDF ({filtered.length})</span>
+            {exportingType === 'pdf' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#a91d26]" />
+            ) : (
+              <Download className="w-3.5 h-3.5 text-[#a91d26]" />
+            )}
+            <span>{exportingType === 'pdf' ? 'Menjana PDF...' : `Export PDF (${filtered.length})`}</span>
           </button>
           <button
             type="button"
-            disabled={filtered.length === 0}
-            onClick={() => exportStudentsExcel(`Senarai_Murid_${exportSubtitle}`, filtered)}
+            disabled={filtered.length === 0 || Boolean(exportingType)}
+            onClick={async () => {
+              setExportingType('excel');
+              try {
+                await exportStudentsExcel(`Senarai_Murid_${exportSubtitle}`, filtered);
+              } catch (err) {
+                showToast?.(err?.message || 'Gagal menjana Excel senarai murid.', 'error');
+              } finally {
+                setExportingType('');
+              }
+            }}
             className="k-btn-secondary text-xs py-2 px-3.5"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Export Excel</span>
+            {exportingType === 'excel' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            )}
+            <span>{exportingType === 'excel' ? 'Menjana Excel...' : 'Export Excel'}</span>
           </button>
         </div>
       </section>

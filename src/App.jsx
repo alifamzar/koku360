@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FolderOpen,
+  Info,
   LayoutDashboard,
   Lock,
   Menu,
@@ -94,6 +95,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [waBannerDismissed, setWaBannerDismissed] = useState(false);
   const hasUnsavedChangesRef = useRef(false);
+  const hasLoadedRef = useRef(false);
 
   const handleDirtyChange = useCallback((dirty) => {
     hasUnsavedChangesRef.current = Boolean(dirty);
@@ -122,9 +124,10 @@ export default function App() {
   const loadData = useCallback(
     async (fresh = false) => {
       try {
-        if (db) setRefreshing(true);
+        if (hasLoadedRef.current) setRefreshing(true);
         else setLoading(true);
         const res = await fetchBootstrap(fresh);
+        hasLoadedRef.current = true;
         setMode(res.mode);
         setDb(res.data);
       } catch (err) {
@@ -134,14 +137,13 @@ export default function App() {
         setRefreshing(false);
       }
     },
-    [db, showToast]
+    [showToast]
   );
 
   useEffect(() => {
     if (!unlocked) return;
     loadData(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unlocked]);
+  }, [unlocked, loadData]);
 
   const handleUnlock = () => {
     setPortalUnlocked(true);
@@ -193,6 +195,7 @@ export default function App() {
       return;
     }
     if (!(await confirmLeaveIfDirty())) return;
+    setFocusedUnit('');
     setPage(targetPage);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -501,6 +504,7 @@ export default function App() {
                 <SenaraiMuridPage
                   db={db}
                   initialUnit={focusedUnit}
+                  showToast={showToast}
                 />
               )}
               {page === 'status' && (
@@ -563,13 +567,13 @@ export default function App() {
             className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center gap-2.5 ${
               toast.type === 'error'
                 ? 'bg-[#7a1219] text-white border-[#a91d26]'
-                : toast.type === 'info'
-                  ? 'bg-[#141c2b] text-white border-slate-700'
-                  : 'bg-[#141c2b] text-white border-slate-700'
+                : 'bg-[#141c2b] text-white border-slate-700'
             }`}
           >
             {toast.type === 'error' ? (
               <XCircle className="w-4 h-4 text-rose-300 shrink-0" />
+            ) : toast.type === 'info' ? (
+              <Info className="w-4 h-4 text-sky-300 shrink-0" />
             ) : (
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             )}

@@ -38,7 +38,7 @@ import {
   verifyAdminPasscode,
 } from '../services/api';
 import { readTransparentPng } from '../utils/imageCompress';
-import { SCHOOL_INFO, UNITS } from '../data/sksjData';
+import { CATEGORIES, SCHOOL_INFO, UNITS } from '../data/sksjData';
 import {
   SaveFeedbackBanner,
   SaveSubmitButton,
@@ -202,6 +202,15 @@ export default function TetapanPage({
     setStudentPage(1);
   }, [viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
 
+  useEffect(() => {
+    if (!showAddModal) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !savingStudent) setShowAddModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddModal, savingStudent]);
+
   const totalStudentPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
   const safeStudentPage = Math.min(studentPage, totalStudentPages);
   const pagedStudents = useMemo(() => {
@@ -311,6 +320,7 @@ export default function TetapanPage({
     setDeletingId(s.ID_Murid);
     try {
       await onSaveAction('deleteMurid', { id: s.ID_Murid });
+      setStudentFeedback({ status: 'idle' });
       showToast(`Rekod ${s.Nama} dipadam.`, 'success');
     } catch (err) {
       showToast(err.message || 'Gagal memadam rekod murid.', 'error');
@@ -803,9 +813,9 @@ export default function TetapanPage({
                   onChange={(e) => setSelectedUnit(e.target.value)}
                   className="k-input py-1.5 text-xs font-semibold"
                 >
-                  {['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'].map((cat) => (
-                    <optgroup key={cat} label={cat}>
-                      {UNITS.filter((u) => u.kategori === cat).map((u) => (
+                  {CATEGORIES.map((cat) => (
+                    <optgroup key={cat.id} label={cat.label}>
+                      {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                         <option key={u.id} value={u.nama}>
                           {u.nama}
                         </option>

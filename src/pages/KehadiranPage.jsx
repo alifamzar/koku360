@@ -111,6 +111,7 @@ export default function KehadiranPage({
   const [loadingUnit, setLoadingUnit] = useState(false);
   const [unitError, setUnitError] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
+  const [exportingType, setExportingType] = useState('');
   const fetchSeqRef = useRef(0);
 
   useEffect(() => {
@@ -179,6 +180,23 @@ export default function KehadiranPage({
       showToast?.(err?.message || 'Gagal mengemas kini data kehadiran.', 'error');
     } finally {
       setRefreshingAll(false);
+    }
+  };
+
+  const handleUnitExport = async (type) => {
+    if (exportingType || matrix.length === 0) return;
+    setExportingType(type);
+    try {
+      if (type === 'pdf') {
+        await exportAttendanceUnitPdf(selectedUnit, sessions, matrix, db.tetapan);
+      } else {
+        await exportAttendanceExcel(`Kehadiran_${selectedUnit}`, matrix, selectedUnit);
+      }
+      showToast?.(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${selectedUnit} berjaya dijana.`, 'success');
+    } catch (err) {
+      showToast?.(err?.message || 'Gagal menjana fail kehadiran.', 'error');
+    } finally {
+      setExportingType('');
     }
   };
 
@@ -911,21 +929,29 @@ export default function KehadiranPage({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={matrix.length === 0}
-                  onClick={() => exportAttendanceUnitPdf(selectedUnit, sessions, matrix, db.tetapan)}
+                  disabled={matrix.length === 0 || Boolean(exportingType)}
+                  onClick={() => handleUnitExport('pdf')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-                  <span>PDF Unit</span>
+                  {exportingType === 'pdf' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#a91d26]" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 text-[#a91d26]" />
+                  )}
+                  <span>{exportingType === 'pdf' ? 'Menjana PDF...' : 'PDF Unit'}</span>
                 </button>
                 <button
                   type="button"
-                  disabled={matrix.length === 0}
-                  onClick={() => exportAttendanceExcel(`Kehadiran_${selectedUnit}`, matrix, selectedUnit, minP)}
+                  disabled={matrix.length === 0 || Boolean(exportingType)}
+                  onClick={() => handleUnitExport('excel')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Excel Unit</span>
+                  {exportingType === 'excel' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                  ) : (
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                  )}
+                  <span>{exportingType === 'excel' ? 'Menjana Excel...' : 'Excel Unit'}</span>
                 </button>
               </div>
             </div>

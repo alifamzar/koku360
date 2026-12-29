@@ -22,7 +22,7 @@ export function isWhatsAppOrInAppBrowser() {
 
 export function sanitizeFilename(name, fallback = 'dokumen_koku360') {
   const cleaned = String(name || '')
-    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_')
+    .replace(/[<>:"/\\|?*\x00-\x1F·•–—]+/g, '_')
     .replace(/\s+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');

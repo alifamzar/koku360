@@ -148,58 +148,64 @@ export default function FailDigitalPage() {
       )}
 
       {/* Folder Unit Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredUnits.map((u) => {
-          const url = String(u.drive?.[selectedYear] || '').trim();
-          const style = getCategoryCardStyle(u.kategori);
-          const CatIcon = style.icon;
+      {filteredUnits.length === 0 ? (
+        <section className="k-card p-10 text-center text-sm text-slate-500">
+          Tiada unit kokurikulum sepadan dengan carian &quot;{query}&quot;.
+        </section>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredUnits.map((u) => {
+            const url = String(u.drive?.[selectedYear] || '').trim();
+            const style = getCategoryCardStyle(u.kategori);
+            const CatIcon = style.icon;
 
-          return (
-            <div
-              key={u.id}
-              className="group k-card overflow-hidden flex flex-col justify-between transition hover:shadow-md hover:border-slate-300"
-            >
-              <div className="p-5 flex items-start gap-3.5">
-                <span
-                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${style.tile}`}
-                >
-                  <CatIcon className="w-5 h-5" />
-                </span>
-                <div className="min-w-0">
-                  <h3 className="font-bold text-[15px] text-slate-950 leading-snug">
-                    {u.nama}
-                  </h3>
-                  <div className="text-xs text-slate-500 mt-1">{u.kategori}</div>
-                </div>
-              </div>
-
-              {url ? (
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-5 py-3 border-t border-slate-100 bg-slate-50/50 hover:bg-slate-50 flex items-center justify-between gap-2 transition"
-                >
-                  <span className="text-xs font-medium text-slate-500 group-hover:text-slate-800 transition">
-                    Buka Google Drive · Folder {selectedYear}
-                  </span>
+            return (
+              <div
+                key={u.id}
+                className="group k-card overflow-hidden flex flex-col justify-between transition hover:shadow-md hover:border-slate-300"
+              >
+                <div className="p-5 flex items-start gap-3.5">
                   <span
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${style.actionBtn}`}
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${style.tile}`}
                   >
-                    <ArrowRight className="w-4 h-4" />
+                    <CatIcon className="w-5 h-5" />
                   </span>
-                </a>
-              ) : (
-                <div className="px-5 py-3.5 min-h-[56px] border-t border-slate-100 bg-slate-50/40 text-slate-400 text-xs flex items-center">
-                  {selectedYear === 2027
-                    ? 'Pautan folder 2027 belum dikemaskini'
-                    : `Tiada folder arkib bagi sesi ${selectedYear}`}
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-[15px] text-slate-950 leading-snug">
+                      {u.nama}
+                    </h3>
+                    <div className="text-xs text-slate-500 mt-1">{u.kategori}</div>
+                  </div>
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+
+                {url ? (
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-5 py-3 border-t border-slate-100 bg-slate-50/50 hover:bg-slate-50 flex items-center justify-between gap-2 transition"
+                  >
+                    <span className="text-xs font-medium text-slate-500 group-hover:text-slate-800 transition">
+                      Buka Google Drive · Folder {selectedYear}
+                    </span>
+                    <span
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${style.actionBtn}`}
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                    </span>
+                  </a>
+                ) : (
+                  <div className="px-5 py-3.5 min-h-[56px] border-t border-slate-100 bg-slate-50/40 text-slate-400 text-xs flex items-center">
+                    {selectedYear === 2027
+                      ? 'Pautan folder 2027 belum dikemaskini'
+                      : `Tiada folder arkib bagi sesi ${selectedYear}`}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Pengurusan Sukan Sekolah Bar */}
       <section className="k-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

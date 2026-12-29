@@ -205,6 +205,15 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
     if (open) setSelectedYear('semua');
   }, [open, record?.Unit]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   const { byKey, appointedCount } = useMemo(() => {
     if (!record) return { byKey: {}, appointedCount: 0 };
     let list = [];

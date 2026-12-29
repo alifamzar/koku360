@@ -14,12 +14,12 @@ import {
   Medal,
   Network,
   Plus,
-  Save,
   Trophy,
   Users,
   X,
 } from 'lucide-react';
 import {
+  CATEGORIES,
   FASA_SWOT,
   JAWATAN_AJK_TEMPLATE,
   KEDUDUKAN_PERTANDINGAN,
@@ -396,7 +396,17 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
       );
 
       const res = await onSaveAction('saveLaporanAktiviti', {
-        data: { ...form, kategori: meta?.kategori || 'Kokurikulum', pdfBase64 },
+        data: {
+          ...form,
+          namaProgram: form.namaProgram.trim(),
+          tempat: form.tempat.trim(),
+          objektif: form.objektif.trim(),
+          ringkasan: form.ringkasan.trim(),
+          impak: form.impak.trim(),
+          disediakanOleh: form.disediakanOleh.trim(),
+          kategori: meta?.kategori || 'Kokurikulum',
+          pdfBase64,
+        },
       });
 
       if (!res || res.ok !== true) {
@@ -846,11 +856,12 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
 
 function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyChange }) {
   const confirm = useConfirm();
-  const emptyGroups = KEDUDUKAN_PERTANDINGAN.map((rank) => ({
-    kedudukan: rank,
-    labelKumpulan: '',
-    murid: [],
-  }));
+  const createEmptyGroups = () =>
+    KEDUDUKAN_PERTANDINGAN.map((rank) => ({
+      kedudukan: rank,
+      labelKumpulan: '',
+      murid: [],
+    }));
 
   const [editId, setEditId] = useState('');
   const [namaPertandingan, setNamaPertandingan] = useState('');
@@ -860,7 +871,7 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
   const [ringkasan, setRingkasan] = useState('');
   const [siriAwalan, setSiriAwalan] = useState(`SKSJ/KOKU/${tetapan.sesi || '2027'}`);
   const [disediakanOleh, setDisediakanOleh] = useState('');
-  const [groups, setGroups] = useState(emptyGroups);
+  const [groups, setGroups] = useState(createEmptyGroups);
   const [pickerRankIdx, setPickerRankIdx] = useState(null);
   const [pasteRankIdx, setPasteRankIdx] = useState(null);
   const [pasteText, setPasteText] = useState('');
@@ -872,6 +883,15 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
   useEffect(() => {
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (pasteRankIdx === null) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setPasteRankIdx(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pasteRankIdx]);
 
   const markDirty = () => {
     setIsDirty(true);
@@ -892,8 +912,10 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
     setEditId('');
     setNamaPertandingan('');
     setTarikh(new Date().toISOString().slice(0, 10));
+    setAnjuran('Unit Kokurikulum SK Subang Jaya');
     setRingkasan('');
-    setGroups(emptyGroups);
+    setSiriAwalan(`SKSJ/KOKU/${tetapan.sesi || '2027'}`);
+    setGroups(createEmptyGroups());
     setIsDirty(false);
     if (clearFeedback) setSaveFeedback({ status: 'idle' });
   };
@@ -1381,7 +1403,13 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportPertandinganPdf(rec, tetapan)}
+                    onClick={async () => {
+                      try {
+                        await exportPertandinganPdf(rec, tetapan);
+                      } catch (err) {
+                        showToast(err?.message || 'Gagal menjana PDF laporan pertandingan.', 'error');
+                      }
+                    }}
                     className="k-btn-secondary text-xs py-1.5 px-2.5"
                   >
                     <Download className="w-3.5 h-3.5 text-zinc-500" />
@@ -1417,8 +1445,14 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
       )}
 
       {pasteRankIdx !== null && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden">
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setPasteRankIdx(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between">
               <h3 className="font-semibold text-sm text-zinc-950">
                 Tampal Senarai Pemenang — {groups[pasteRankIdx].kedudukan}
@@ -1791,22 +1825,26 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
                 {form.id && (
                   <button
                     type="button"
-                    onClick={() =>
-                      exportPenyertaanSinglePdf(
-                        {
-                          Tarikh: form.tarikh,
-                          Nama_Program: form.namaProgram,
-                          Peringkat: form.peringkat,
-                          Unit: form.unit,
-                          Anjuran: form.anjuran,
-                          Pencapaian: form.pencapaian,
-                          Guru_Pengiring: form.guruPengiring,
-                          Catatan: form.catatan,
-                          senaraiMurid: form.senaraiMurid,
-                        },
-                        tetapan
-                      )
-                    }
+                    onClick={async () => {
+                      try {
+                        await exportPenyertaanSinglePdf(
+                          {
+                            Tarikh: form.tarikh,
+                            Nama_Program: form.namaProgram,
+                            Peringkat: form.peringkat,
+                            Unit: form.unit,
+                            Anjuran: form.anjuran,
+                            Pencapaian: form.pencapaian,
+                            Guru_Pengiring: form.guruPengiring,
+                            Catatan: form.catatan,
+                            senaraiMurid: form.senaraiMurid,
+                          },
+                          tetapan
+                        );
+                      } catch (err) {
+                        showToast(err?.message || 'Gagal menjana PDF penyertaan.', 'error');
+                      }
+                    }}
                     className="k-btn-secondary w-full sm:w-auto"
                   >
                     <Download className="w-4 h-4" />
@@ -1833,7 +1871,13 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
             <button
               type="button"
               disabled={records.length === 0}
-              onClick={() => exportPenyertaanPdf(records, tetapan)}
+              onClick={async () => {
+                try {
+                  await exportPenyertaanPdf(records, tetapan);
+                } catch (err) {
+                  showToast(err?.message || 'Gagal menjana PDF keseluruhan.', 'error');
+                }
+              }}
               className="k-btn-secondary text-xs py-1.5"
             >
               <Download className="w-3.5 h-3.5 text-[#a91d26]" />
@@ -1842,7 +1886,13 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
             <button
               type="button"
               disabled={records.length === 0}
-              onClick={() => exportPenyertaanExcel('Data_Penyertaan_Keseluruhan_SKSJ', records)}
+              onClick={async () => {
+                try {
+                  await exportPenyertaanExcel('Data_Penyertaan_Keseluruhan_SKSJ', records);
+                } catch (err) {
+                  showToast(err?.message || 'Gagal menjana Excel keseluruhan.', 'error');
+                }
+              }}
               className="k-btn-secondary text-xs py-1.5"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
@@ -1890,7 +1940,13 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
                       <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => exportPenyertaanSinglePdf(r, tetapan)}
+                          onClick={async () => {
+                            try {
+                              await exportPenyertaanSinglePdf(r, tetapan);
+                            } catch (err) {
+                              showToast(err?.message || 'Gagal menjana PDF penyertaan.', 'error');
+                            }
+                          }}
                           className="k-btn-primary text-xs py-1.5 px-2.5"
                         >
                           <Download className="w-3.5 h-3.5" />
@@ -2211,7 +2267,13 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
                 {existingSwot && (
                   <button
                     type="button"
-                    onClick={() => exportSwotPdf(existingSwot, tetapan)}
+                    onClick={async () => {
+                      try {
+                        await exportSwotPdf(existingSwot, tetapan);
+                      } catch (err) {
+                        showToast(err?.message || 'Gagal menjana PDF Analisis SWOT.', 'error');
+                      }
+                    }}
                     className="k-btn-secondary w-full sm:w-auto"
                   >
                     <Download className="w-4 h-4" />
@@ -2253,7 +2315,13 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => exportSwotPdf(r, tetapan)}
+                    onClick={async () => {
+                      try {
+                        await exportSwotPdf(r, tetapan);
+                      } catch (err) {
+                        showToast(err?.message || 'Gagal menjana PDF Analisis SWOT.', 'error');
+                      }
+                    }}
                     className="k-btn-primary text-xs py-1.5 px-2.5"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -2482,12 +2550,7 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
         throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
       }
 
-      // Pastikan animasi progress sempat dipaparkan jelas sebelum menukar ke pengesahan
-      const elapsed = Date.now() - startedAt;
-      if (elapsed < 350) {
-        await new Promise((r) => setTimeout(r, 350 - elapsed));
-      }
-
+      await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
       setIsDirty(false);
       setSaveFeedback({
@@ -2568,9 +2631,9 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
             onChange={(e) => setUnit(e.target.value)}
             className="k-input w-full sm:w-64 font-medium shrink-0"
           >
-            {['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'].map((cat) => (
-              <optgroup key={cat} label={cat}>
-                {UNITS.filter((u) => u.kategori === cat).map((u) => (
+            {CATEGORIES.map((cat) => (
+              <optgroup key={cat.id} label={cat.label}>
+                {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                   <option key={u.id} value={u.nama}>
                     {myUnits.includes(u.nama) ? '★ ' : ''}
                     {u.nama}
@@ -2776,7 +2839,13 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
                     </button>
                     <button
                       type="button"
-                      onClick={() => exportAjkPdf(rec, tetapan)}
+                      onClick={async () => {
+                        try {
+                          await exportAjkPdf(rec, tetapan);
+                        } catch (err) {
+                          showToast(err?.message || 'Gagal menjana PDF Senarai AJK.', 'error');
+                        }
+                      }}
                       className="k-btn-secondary min-h-[40px] sm:min-h-0 text-xs py-2 sm:py-1.5 px-3 sm:px-2.5"
                     >
                       <Download className="w-3.5 h-3.5" />
@@ -2814,7 +2883,14 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
         tetapan={tetapan}
         onExportPdf={
           orgChartRecord
-            ? (selectedYear) => exportCartaOrganisasiPdf(orgChartRecord, tetapan, selectedYear)
+            ? async (selectedYear) => {
+                try {
+                  await exportCartaOrganisasiPdf(orgChartRecord, tetapan, selectedYear);
+                  showToast(`PDF Carta Organisasi ${orgChartRecord.Unit} berjaya dijana.`, 'success');
+                } catch (err) {
+                  showToast(err?.message || 'Gagal menjana PDF Carta Organisasi.', 'error');
+                }
+              }
             : undefined
         }
       />

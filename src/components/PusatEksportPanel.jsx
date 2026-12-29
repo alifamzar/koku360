@@ -187,33 +187,40 @@ export default function PusatEksportPanel({ db, showToast }) {
   };
 
   const handleUnitAttendanceExport = async (u, type) => {
+    if (busyKey) return;
     const key = `unit-att-${u.id}-${type}`;
-    await runExport(
-      key,
-      async () => {
-        const data = await fetchUnitAttendance(u.nama, false, db);
-        const sessions = Array.isArray(data?.sessions) ? data.sessions : unitDataMap[u.nama]?.sessions || [];
-        const matrix =
-          Array.isArray(data?.matrix) && data.matrix.length > 0
-            ? data.matrix
-            : (unitDataMap[u.nama]?.members || []).map((m) => ({
-                Key_ID: `${m.ID_Murid}__${u.nama}`,
-                ID_Murid: m.ID_Murid,
-                Nama: m.Nama,
-                Kelas: m.Kelas,
-                Kategori: u.kategori,
-                Unit: u.nama,
-                Jumlah_Hadir: 0,
-                Jumlah_Sesi: 0,
-              }));
-        if (type === 'pdf') {
-          await exportAttendanceUnitPdf(u.nama, sessions, matrix, tetapan);
-        } else {
-          exportAttendanceExcel(`Kehadiran_${u.singkatan}_${sesi}`, matrix, u.nama, minP);
-        }
-      },
-      `${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${u.nama} berjaya dijana.`
-    );
+    const popup = prepareIframeDownloadPopup();
+    setBusyKey(key);
+    try {
+      const data = await fetchUnitAttendance(u.nama, false, db);
+      const sessions = Array.isArray(data?.sessions) ? data.sessions : unitDataMap[u.nama]?.sessions || [];
+      const matrix =
+        Array.isArray(data?.matrix) && data.matrix.length > 0
+          ? data.matrix
+          : (unitDataMap[u.nama]?.members || []).map((m) => ({
+              Key_ID: `${m.ID_Murid}__${u.nama}`,
+              ID_Murid: m.ID_Murid,
+              Nama: m.Nama,
+              Kelas: m.Kelas,
+              Kategori: u.kategori,
+              Unit: u.nama,
+              Jumlah_Hadir: 0,
+              Jumlah_Sesi: 0,
+            }));
+      if (type === 'pdf') {
+        await exportAttendanceUnitPdf(u.nama, sessions, matrix, tetapan, popup);
+      } else {
+        await exportAttendanceExcel(`Kehadiran_${u.singkatan}_${sesi}`, matrix, u.nama, popup);
+      }
+      showToast(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${u.nama} berjaya dijana.`, 'success');
+    } catch (err) {
+      try {
+        popup?.close();
+      } catch {}
+      showToast(err?.message || 'Gagal menjana fail eksport.', 'error');
+    } finally {
+      setBusyKey('');
+    }
   };
 
   const isBusy = Boolean(busyKey);

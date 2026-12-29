@@ -41,6 +41,15 @@ export default function StudentPickerModal({
     setSelectedUnit(defaultUnit || '');
   }, [open, initialSelected, defaultUnit]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   const kelasList = useMemo(() => {
     return Array.from(new Set(students.map((s) => s.Kelas).filter(Boolean))).sort();
   }, [students]);
@@ -111,8 +120,14 @@ export default function StudentPickerModal({
   const pickedCount = Object.keys(pickedMap).length;
 
   return (
-    <div className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden">
+    <div
+      className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="w-9 h-9 rounded-xl bg-[#fdf2f3] text-[#a91d26] flex items-center justify-center shrink-0">

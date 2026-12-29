@@ -58,14 +58,14 @@ export function exportStudentsExcel(filename, students) {
   const ws = buildAutoSizedSheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Senarai_Murid');
-  saveWorkbook(wb, filename);
+  return saveWorkbook(wb, filename);
 }
 
 export function exportAttendanceExcel(
   filename,
   matrixRows,
   sheetTitle = 'Kehadiran',
-  minPerjumpaan = SCHOOL_INFO.minPerjumpaan
+  existingPopup = null
 ) {
   const rows = matrixRows.map((r, idx) => {
     const obj = {
@@ -95,7 +95,7 @@ export function exportAttendanceExcel(
   const ws = buildAutoSizedSheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(sheetTitle, 'Kehadiran'));
-  saveWorkbook(wb, filename);
+  return saveWorkbook(wb, filename, existingPopup);
 }
 
 export function exportAttendanceFullYearExcel(
@@ -204,5 +204,5 @@ export function exportPenyertaanExcel(filename, records) {
   const ws = buildAutoSizedSheet(flatRows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Penyertaan_Keseluruhan');
-  saveWorkbook(wb, filename);
+  return saveWorkbook(wb, filename);
 }

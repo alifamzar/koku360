@@ -132,12 +132,6 @@ export function getMyUnits() {
   }
 }
 
-export function setMyUnits(unitNames) {
-  try {
-    safeLocalSet(STORAGE_MY_UNITS_KEY, JSON.stringify(unitNames || []));
-  } catch {}
-}
-
 export function getGbSignatureDataUrl() {
   return safeLocalGet(STORAGE_GB_SIGN_KEY) || '';
 }

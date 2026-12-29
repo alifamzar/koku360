@@ -1,18 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle,
   BookOpen,
-  CheckCircle2,
   Download,
   FileStack,
-  Loader2,
-  RotateCcw,
-  Save,
   Shield,
   Trash2,
   Trophy,
 } from 'lucide-react';
 import {
+  CATEGORIES,
   MASA_PRESETS,
   SCHOOL_INFO,
   UNITS,
@@ -22,6 +18,13 @@ import {
 } from '../data/sksjData';
 import { exportRphCompilationPdf, exportRphSinglePdf } from '../utils/pdfEngine';
 import { useConfirm } from '../components/ConfirmDialog';
+import {
+  SaveActionHint,
+  SaveFeedbackBanner,
+  SaveSubmitButton,
+  ensureMinProgressDuration,
+  formatSaveTime,
+} from '../components/SaveProgressBanner';
 
 const DEFAULT_MASA = MASA_PRESETS[0];
 
@@ -29,17 +32,6 @@ function normalizeMasa(val) {
   const clean = String(val || '').trim();
   if (!clean || clean === '12.30 Tengah Hari - 3.00 Petang') return DEFAULT_MASA;
   return clean;
-}
-
-function formatSaveTime(isoStr) {
-  const d = isoStr ? new Date(isoStr) : new Date();
-  if (Number.isNaN(d.getTime())) return '';
-  const h24 = d.getHours();
-  const mins = String(d.getMinutes()).padStart(2, '0');
-  const secs = String(d.getSeconds()).padStart(2, '0');
-  const suffix = h24 >= 12 ? 'p.m.' : 'a.m.';
-  const h12 = h24 % 12 || 12;
-  return `${h12}:${mins}:${secs} ${suffix}`;
 }
 
 function getCategoryVisual(kategori) {
@@ -232,12 +224,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
         throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
       }
 
-      // Pastikan animasi progress sempat dipaparkan jelas sebelum menukar ke pengesahan
-      const elapsed = Date.now() - startedAt;
-      if (elapsed < 350) {
-        await new Promise((r) => setTimeout(r, 350 - elapsed));
-      }
-
+      await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
 
       setIsDirty(false);
@@ -339,9 +326,9 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
                   onChange={(e) => setSelectedUnit(e.target.value)}
                   className="k-input font-semibold"
                 >
-                  {['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'].map((cat) => (
-                    <optgroup key={cat} label={cat}>
-                      {UNITS.filter((u) => u.kategori === cat).map((u) => (
+                  {CATEGORIES.map((cat) => (
+                    <optgroup key={cat.id} label={cat.label}>
+                      {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                         <option key={u.id} value={u.nama}>
                           {myUnits.includes(u.nama) ? '★ ' : ''}
                           {u.nama}
@@ -591,92 +578,35 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
 
           {/* Save Action & Server Confirmation Bar */}
           <div className="pt-4 border-t border-slate-100 space-y-3">
-            {saveFeedback.status === 'saving' && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-xl border border-amber-200 bg-amber-50/85 px-4 py-3 space-y-2"
-              >
-                <div className="flex items-center gap-2.5 text-amber-950">
-                  <Loader2 className="w-4 h-4 animate-spin text-amber-700 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold">Sedang menyimpan RPH...</div>
-                    <div className="text-[11px] text-amber-800/90">
-                      Menghantar rekod dan menunggu pengesahan simpanan. Sila tunggu sebentar.
-                    </div>
-                  </div>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-amber-200/80 overflow-hidden">
-                  <div className="h-full w-2/5 rounded-full bg-amber-600 k-progress-bar" />
-                </div>
-              </div>
-            )}
-
-            {saveFeedback.status === 'success' && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex items-start gap-2.5 text-emerald-950"
-              >
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold">RPH berjaya disimpan</div>
-                  <div className="text-[11px] text-emerald-800/90 mt-0.5">
-                    Perjumpaan {saveFeedback.perjumpaan}
-                    {saveFeedback.tajuk ? ` · ${saveFeedback.tajuk}` : ''}
-                    {saveFeedback.savedAt ? ` · Disahkan pada ${saveFeedback.savedAt}` : ''}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {saveFeedback.status === 'error' && (
-              <div
-                role="alert"
-                className="rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 flex items-start gap-2.5 text-rose-950"
-              >
-                <AlertCircle className="w-4 h-4 text-[#a91d26] shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold">Gagal disimpan</div>
-                  <div className="text-[11px] text-rose-800/90 mt-0.5">{saveFeedback.message}</div>
-                </div>
-              </div>
-            )}
+            <SaveFeedbackBanner
+              status={saveFeedback.status}
+              savingTitle="Sedang menyimpan RPH..."
+              savingDesc="Menghantar rekod dan menunggu pengesahan simpanan. Sila tunggu sebentar."
+              successTitle="RPH berjaya disimpan"
+              successDetail={
+                saveFeedback.status === 'success'
+                  ? `Perjumpaan ${saveFeedback.perjumpaan}${
+                      saveFeedback.tajuk ? ` · ${saveFeedback.tajuk}` : ''
+                    }${saveFeedback.savedAt ? ` · Disahkan pada ${saveFeedback.savedAt}` : ''}`
+                  : ''
+              }
+              errorMessage={saveFeedback.message}
+            />
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-slate-500 min-h-[1rem]">
-                {saving ? (
-                  <span className="font-medium text-amber-800">
-                    Jangan tutup halaman sehingga pengesahan dipaparkan.
-                  </span>
-                ) : isDirty ? (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-700">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                    <span>Perubahan belum disimpan. Tekan {submitLabel} untuk simpan.</span>
-                  </span>
-                ) : saveFeedback.status === 'idle' ? (
-                  <span>Tekan {submitLabel} untuk menyimpan rekod P{perjumpaan}.</span>
-                ) : null}
-              </div>
+              <SaveActionHint
+                saving={saving}
+                isDirty={isDirty}
+                status={saveFeedback.status}
+                submitLabel={submitLabel}
+                idleText={`Tekan ${submitLabel} untuk menyimpan rekod P${perjumpaan}.`}
+              />
 
-              <button type="submit" disabled={saving} className="k-btn-primary w-full sm:w-auto px-5 py-2.5">
-                {saving ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Menyimpan...</span>
-                  </>
-                ) : saveFeedback.status === 'error' ? (
-                  <>
-                    <RotateCcw className="w-4 h-4" />
-                    <span>Cuba Simpan Semula</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>{submitLabel}</span>
-                  </>
-                )}
-              </button>
+              <SaveSubmitButton
+                saving={saving}
+                isError={saveFeedback.status === 'error'}
+                label={submitLabel}
+              />
             </div>
           </div>
         </div>
@@ -722,7 +652,13 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
                       </button>
                       <button
                         type="button"
-                        onClick={() => exportRphSinglePdf(r, tetapan)}
+                        onClick={async () => {
+                          try {
+                            await exportRphSinglePdf(r, tetapan);
+                          } catch (err) {
+                            showToast(err?.message || 'Gagal menjana PDF RPH.', 'error');
+                          }
+                        }}
                         className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer"
                       >
                         PDF
