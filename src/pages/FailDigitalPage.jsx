@@ -3,8 +3,6 @@ import {
   ArrowRight,
   BookOpen,
   CheckSquare,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   Search,
   Shield,
@@ -13,7 +11,6 @@ import {
 import {
   CATEGORIES,
   SCHOOL_INFO,
-  SENARAI_SEMAK_FAIL,
   SUKAN_SEKOLAH_DRIVE,
   UNITS,
 } from '../data/sksjData';
@@ -46,7 +43,6 @@ export default function FailDigitalPage() {
   const [selectedYear, setSelectedYear] = useState(2027);
   const [selectedCat, setSelectedCat] = useState('Semua');
   const [query, setQuery] = useState('');
-  const [showChecklist, setShowChecklist] = useState(false);
 
   const hasAnyLinkForSelectedYear = useMemo(
     () => UNITS.some((u) => Boolean(String(u.drive?.[selectedYear] || '').trim())),
@@ -70,48 +66,17 @@ export default function FailDigitalPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={SCHOOL_INFO.rujukanFailUrl}
+            href={SCHOOL_INFO.senaraiSemakFailUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="k-btn-primary text-xs"
           >
-            <span>Rujukan Fail Koku</span>
+            <CheckSquare className="w-3.5 h-3.5 opacity-90" />
+            <span>Senarai Semak Fail</span>
             <ExternalLink className="w-3.5 h-3.5 opacity-85" />
           </a>
-          <button
-            type="button"
-            onClick={() => setShowChecklist((v) => !v)}
-            className="k-btn-secondary text-xs"
-          >
-            <CheckSquare className="w-3.5 h-3.5 text-slate-500" />
-            <span>Senarai Semak Fail</span>
-            {showChecklist ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
         </div>
       </div>
-
-      {/* Collapsible Checklist */}
-      {showChecklist && (
-        <section className="k-card p-5 sm:p-6 space-y-3.5 bg-slate-50/70">
-          <div className="text-sm font-bold text-slate-950">
-            Senarai Semak Kandungan Wajib Fail Digital (Sesi {selectedYear})
-          </div>
-          <ol className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-slate-700">
-            {SENARAI_SEMAK_FAIL.map((item, idx) => (
-              <li
-                key={idx}
-                className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-slate-200/80"
-              >
-                <span className="font-bold text-[#a91d26] tabular-nums">{idx + 1}.</span>
-                <span>{item}</span>
-              </li>
-            ))}
-          </ol>
-          <p className="text-xs text-slate-500">
-            Pastikan versi dokumen Perlembagaan, Carta Gantt &amp; Laporan Tahunan sepadan dengan tahun sesi semasa.
-          </p>
-        </section>
-      )}
 
       {/* Filter Bar Card */}
       <section className="k-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
