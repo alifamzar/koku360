@@ -5,6 +5,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  JAWATAN_AJK_TEMPLATE,
   SCHOOL_INFO,
   formatTarikhDMY,
   formatTarikhBM,
@@ -352,6 +353,67 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}) {
   }
 }
 
+export async function exportRphAllUnitsPdf(unitsList, allRphs = [], tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const minP = Math.max(1, Number(tetapan?.min_perjumpaan || SCHOOL_INFO.minPerjumpaan || 12));
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+
+    const startY = await drawFormalHeader(
+      doc,
+      'KOMPILASI PENUH RPH & LAPORAN MINGGUAN SEMUA UNIT',
+      `SEMUA UNIT KOKURIKULUM · SESI PERSEKOLAHAN ${sesi} · JUMLAH RPH: ${allRphs.length}`,
+      tetapan
+    );
+
+    const summaryBody = unitsList.map((u, idx) => {
+      const uRphs = allRphs
+        .filter((r) => r.Unit === u.nama)
+        .sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
+      return [
+        idx + 1,
+        u.kategori,
+        u.nama,
+        `${uRphs.length} / ${minP}`,
+        uRphs.length >= minP ? 'LENGKAP' : uRphs.length > 0 ? 'SEPARA' : 'TIADA',
+      ];
+    });
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.1, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 38 },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
+        4: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+      },
+      head: [['Bil', 'Kategori', 'Unit Kokurikulum', 'Bil. RPH', `Status Min ${minP}`]],
+      body: summaryBody,
+    });
+
+    for (const u of unitsList) {
+      const uRphs = allRphs
+        .filter((r) => r.Unit === u.nama)
+        .sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
+      for (const rph of uRphs) {
+        doc.addPage('a4', 'portrait');
+        await renderRphOnCurrentPage(doc, rph, tetapan);
+      }
+    }
+
+    addPageFooters(doc, `Kompilasi Penuh RPH Semua Unit · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Kompilasi_RPH_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
 /* ============================================================================
  * 2. REKOD KEHADIRAN (EKSPORT UNIT & EKSPORT PENUH HUJUNG TAHUN)
  * ============================================================================ */
@@ -541,10 +603,7 @@ export async function exportAttendanceFullYearPdf(
  * 3. LAPORAN AKTIVITI KOKURIKULUM (2-4 GAMBAR BERPROPORSI TEPAT + BASE64 ARKIB PK)
  * ============================================================================ */
 
-export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = {}) {
-  const popup = options.returnBase64 ? null : prepareIframeDownloadPopup();
-  try {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
   const startY = await drawFormalHeader(
     doc,
     'LAPORAN AKTIVITI KOKURIKULUM',
@@ -658,8 +717,14 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
     tetapan.pk_koku || SCHOOL_INFO.pkKoku,
     'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
   );
+}
 
-  addPageFooters(doc, `Laporan Aktiviti Kokurikulum · ${laporan.Nama_Program || 'SKSJ'}`);
+export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = {}) {
+  const popup = options.returnBase64 ? null : prepareIframeDownloadPopup();
+  try {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    await renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan);
+    addPageFooters(doc, `Laporan Aktiviti Kokurikulum · ${laporan.Nama_Program || 'SKSJ'}`);
 
     if (options.returnBase64) {
       return doc.output('datauristring');
@@ -673,14 +738,61 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
   }
 }
 
+export async function exportLaporanAktivitiAllPdf(laporanList = [], tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const startY = await drawFormalHeader(
+      doc,
+      'KOMPILASI LAPORAN AKTIVITI KOKURIKULUM (OPR)',
+      `KESELURUHAN UNIT · SESI ${sesi} · JUMLAH LAPORAN: ${laporanList.length}`,
+      tetapan
+    );
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.0, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 23, halign: 'center' },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 38 },
+        4: { cellWidth: 26, halign: 'center' },
+      },
+      head: [['Bil', 'Tarikh', 'Nama Program / Aktiviti', 'Unit', 'Peringkat']],
+      body:
+        laporanList.length > 0
+          ? laporanList.map((r, i) => [
+              i + 1,
+              formatTarikhDMY(r.Tarikh) || '-',
+              r.Nama_Program || '-',
+              r.Unit || '-',
+              r.Peringkat || '-',
+            ])
+          : [['-', '-', 'Tiada laporan aktiviti direkodkan', '-', '-']],
+    });
+
+    for (const rec of laporanList) {
+      doc.addPage('a4', 'portrait');
+      await renderLaporanAktivitiOnCurrentPage(doc, rec, tetapan);
+    }
+
+    addPageFooters(doc, `Kompilasi Laporan Aktiviti (OPR) · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Kompilasi_OPR_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
 /* ============================================================================
  * 4. LAPORAN ANALISIS SWOT UNIT KOKURIKULUM (FORMAT LAPORAN RASMI BERSTRUKTUR)
  * ============================================================================ */
 
-export async function exportSwotPdf(swot, tetapan = {}) {
-  const popup = prepareIframeDownloadPopup();
-  try {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+async function renderSwotOnCurrentPage(doc, swot, tetapan = {}) {
   const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
   const unitName = swot.Unit || 'Unit Kokurikulum';
   const kategori = swot.Kategori || getUnitMeta(swot.Unit)?.kategori || '-';
@@ -836,7 +948,14 @@ export async function exportSwotPdf(swot, tetapan = {}) {
     tetapan.pk_koku || SCHOOL_INFO.pkKoku,
     'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
   );
+}
 
+export async function exportSwotPdf(swot, tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const unitName = swot.Unit || 'Unit Kokurikulum';
+    await renderSwotOnCurrentPage(doc, swot, tetapan);
     addPageFooters(doc, `Laporan Analisis SWOT · ${unitName} (${swot.Fasa || '-'})`);
     const clean = sanitizeFilename(swot.Unit || 'Unit');
     const cleanFasa = sanitizeFilename(swot.Fasa || '');
@@ -847,14 +966,67 @@ export async function exportSwotPdf(swot, tetapan = {}) {
   }
 }
 
+export async function exportSwotAllUnitsPdf(swotList = [], tetapan = {}, scopeLabel = 'Semua_Unit') {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const sorted = [...swotList].sort((a, b) =>
+      `${a.Unit || ''} ${a.Fasa || ''}`.localeCompare(`${b.Unit || ''} ${b.Fasa || ''}`)
+    );
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const isAll = scopeLabel === 'Semua_Unit';
+
+    const startY = await drawFormalHeader(
+      doc,
+      'KOMPILASI ANALISIS SWOT UNIT KOKURIKULUM',
+      `${isAll ? 'SEMUA UNIT' : String(scopeLabel).toUpperCase()} · SESI ${sesi} · JUMLAH REKOD: ${sorted.length}`,
+      tetapan
+    );
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.1, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 50 },
+        2: { cellWidth: 48 },
+        3: { cellWidth: 24, halign: 'center' },
+        4: { cellWidth: 'auto' },
+      },
+      head: [['Bil', 'Unit Kokurikulum', 'Fasa', 'Tarikh', 'Disediakan Oleh']],
+      body:
+        sorted.length > 0
+          ? sorted.map((r, i) => [
+              i + 1,
+              r.Unit || '-',
+              r.Fasa || '-',
+              formatTarikhDMY(r.Tarikh) || '-',
+              r.Disediakan_Oleh || '-',
+            ])
+          : [['-', 'Tiada rekod Analisis SWOT', '-', '-', '-']],
+    });
+
+    for (const swot of sorted) {
+      doc.addPage('a4', 'portrait');
+      await renderSwotOnCurrentPage(doc, swot, tetapan);
+    }
+
+    const cleanScope = sanitizeFilename(scopeLabel);
+    addPageFooters(doc, `Kompilasi Analisis SWOT (${isAll ? 'Semua Unit' : scopeLabel}) · Sesi ${sesi}`);
+    await savePdfDoc(doc, `Kompilasi_SWOT_${cleanScope}_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
 /* ============================================================================
  * 5. LAPORAN PERTANDINGAN PERINGKAT SEKOLAH (SOKONG KUMPULAN 30+ MURID)
  * ============================================================================ */
 
-export async function exportPertandinganPdf(rec, tetapan = {}) {
-  const popup = prepareIframeDownloadPopup();
-  try {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+async function renderPertandinganOnCurrentPage(doc, rec, tetapan = {}) {
   const startY = await drawFormalHeader(
     doc,
     'LAPORAN PERTANDINGAN KOKURIKULUM PERINGKAT SEKOLAH',
@@ -922,7 +1094,13 @@ export async function exportPertandinganPdf(rec, tetapan = {}) {
     tetapan.pk_koku || SCHOOL_INFO.pkKoku,
     'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
   );
+}
 
+export async function exportPertandinganPdf(rec, tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    await renderPertandinganOnCurrentPage(doc, rec, tetapan);
     addPageFooters(doc, `Laporan Pertandingan Sekolah · ${rec.Nama_Pertandingan || ''}`);
     const clean = sanitizeFilename(rec.Nama_Pertandingan || 'Pertandingan').slice(0, 45);
     await savePdfDoc(doc, `Laporan_Pertandingan_${clean}.pdf`, popup);
@@ -932,9 +1110,176 @@ export async function exportPertandinganPdf(rec, tetapan = {}) {
   }
 }
 
+export async function exportPertandinganAllPdf(pertandinganList = [], tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const startY = await drawFormalHeader(
+      doc,
+      'KOMPILASI LAPORAN PERTANDINGAN PERINGKAT SEKOLAH',
+      `KESELURUHAN UNIT · SESI ${sesi} · JUMLAH PERTANDINGAN: ${pertandinganList.length}`,
+      tetapan
+    );
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.1, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 23, halign: 'center' },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 38 },
+        4: { cellWidth: 22, halign: 'center' },
+      },
+      head: [['Bil', 'Tarikh', 'Nama Pertandingan', 'Unit / Anjuran', 'Pemenang']],
+      body:
+        pertandinganList.length > 0
+          ? pertandinganList.map((r, i) => [
+              i + 1,
+              formatTarikhDMY(r.Tarikh) || '-',
+              r.Nama_Pertandingan || '-',
+              r.Unit || r.Anjuran || '-',
+              r.Jumlah_Pemenang || 0,
+            ])
+          : [['-', '-', 'Tiada rekod pertandingan direkodkan', '-', '-']],
+    });
+
+    for (const rec of pertandinganList) {
+      doc.addPage('a4', 'portrait');
+      await renderPertandinganOnCurrentPage(doc, rec, tetapan);
+    }
+
+    addPageFooters(doc, `Kompilasi Pertandingan Sekolah · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Kompilasi_Pertandingan_SKSJ_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
 /* ============================================================================
- * 5B. REKOD DATA PENYERTAAN & PENCAPAIAN MURID (PAJSK — LUAR SEKOLAH)
+ * 5B. REKOD DATA PENYERTAAN & PENCAPAIAN MURID (KESELURUHAN & INDIVIDU)
  * ============================================================================ */
+
+export async function exportPenyertaanSinglePdf(rec, tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const unitName = rec.Unit || 'Unit Kokurikulum';
+    const tarikhDisp = formatTarikhBM(rec.Tarikh) || formatTarikhDMY(rec.Tarikh) || '-';
+
+    let muridList = [];
+    if (Array.isArray(rec.senaraiMurid)) {
+      muridList = rec.senaraiMurid;
+    } else {
+      try {
+        muridList = JSON.parse(rec.Senarai_Murid_JSON || '[]');
+      } catch {}
+    }
+
+    const jenisLabel = rec.Jenis || (muridList.length > 1 ? 'Kumpulan' : 'Individu');
+    const bilMurid = muridList.length || Number(rec.Bil_Murid || 0);
+    const subtitle = [
+      unitName,
+      rec.Peringkat ? `PERINGKAT ${String(rec.Peringkat).toUpperCase()}` : '',
+      `SESI ${sesi}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const startY = await drawFormalHeader(
+      doc,
+      'LAPORAN PENYERTAAN & PENCAPAIAN MURID',
+      subtitle,
+      tetapan
+    );
+
+    const drawSectionHeading = (label, yPos) => {
+      const pageH = doc.internal.pageSize.getHeight();
+      let y = yPos;
+      if (y + 28 > pageH - 16) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.8);
+      doc.setTextColor(0, 0, 0);
+      doc.text(label, 14, y);
+      return y + 2.4;
+    };
+
+    const secAY = drawSectionHeading('A. MAKLUMAT PROGRAM & PENCAPAIAN', startY + 2);
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY: secAY,
+      margin: { left: 14, right: 14 },
+      columnStyles: {
+        0: { cellWidth: 56, fontStyle: 'bold', fillColor: [244, 246, 249] },
+        1: { cellWidth: 'auto' },
+      },
+      body: [
+        ['NAMA PROGRAM / PERTANDINGAN', rec.Nama_Program || '-'],
+        ['TARIKH', tarikhDisp],
+        ['PERINGKAT', rec.Peringkat || '-'],
+        ['PENCAPAIAN', rec.Pencapaian || '-'],
+        ['UNIT KOKURIKULUM', unitName],
+        ['ANJURAN', rec.Anjuran || '-'],
+        ['JENIS & PENGLIBATAN', `${jenisLabel} (${bilMurid} orang murid)`],
+        ['GURU PENGIRING / JURULATIH', rec.Guru_Pengiring || '-'],
+        ['CATATAN', rec.Catatan || '-'],
+      ],
+    });
+
+    const secBY = drawSectionHeading(
+      `B. SENARAI MURID TERLIBAT (${muridList.length} ORANG)`,
+      (doc.lastAutoTable?.finalY || 115) + 7
+    );
+
+    const studentRows = muridList.map((m, i) => [
+      i + 1,
+      m.nama || '-',
+      m.kelas || '-',
+      m.unit || unitName || '-',
+    ]);
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY: secBY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.2, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 11, halign: 'center' },
+        1: { cellWidth: 'auto' },
+        2: { cellWidth: 28 },
+        3: { cellWidth: 46 },
+      },
+      head: [['Bil', 'Nama Murid', 'Kelas', 'Unit']],
+      body: studentRows.length > 0 ? studentRows : [['-', 'Tiada rekod murid terlibat', '-', '-']],
+    });
+
+    drawSignatureRow(
+      doc,
+      (doc.lastAutoTable?.finalY || 180) + 12,
+      'DISEDIAKAN OLEH:',
+      rec.Guru_Pengiring || 'GURU PENGIRING',
+      'Guru Pengiring / Jurulatih, SK Subang Jaya',
+      'DISAHKAN OLEH:',
+      tetapan.pk_koku || SCHOOL_INFO.pkKoku,
+      'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
+    );
+
+    addPageFooters(doc, `Laporan Penyertaan & Pencapaian · ${rec.Nama_Program || 'SKSJ'} (Sesi ${sesi})`);
+    const clean = sanitizeFilename(rec.Nama_Program || 'Penyertaan').slice(0, 45);
+    await savePdfDoc(doc, `Penyertaan_${clean}_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
 
 export async function exportPenyertaanPdf(records = [], tetapan = {}) {
   const popup = prepareIframeDownloadPopup();
@@ -975,7 +1320,7 @@ export async function exportPenyertaanPdf(records = [], tetapan = {}) {
 
   const startY = await drawFormalHeader(
     doc,
-    'REKOD DATA PENYERTAAN & PENCAPAIAN MURID (PAJSK)',
+    'REKOD DATA PENYERTAAN & PENCAPAIAN MURID (KESELURUHAN)',
     `PERINGKAT LUAR SEKOLAH · SESI ${sesi} · JUMLAH PROGRAM: ${records.length} · PENGLIBATAN MURID: ${totalMurid}`,
     tetapan
   );
@@ -1028,8 +1373,8 @@ export async function exportPenyertaanPdf(records = [], tetapan = {}) {
     'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
   );
 
-    addPageFooters(doc, `Rekod Penyertaan & Pencapaian PAJSK · SK Subang Jaya (Sesi ${sesi})`);
-    await savePdfDoc(doc, `Data_Penyertaan_PAJSK_SKSJ_${sesi}.pdf`, popup);
+    addPageFooters(doc, `Rekod Penyertaan & Pencapaian Keseluruhan · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Data_Penyertaan_Keseluruhan_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
@@ -1040,10 +1385,7 @@ export async function exportPenyertaanPdf(records = [], tetapan = {}) {
  * 6. SENARAI AJK MURID & SENARAI NAMA MURID (BY CLASS / BY UNIT)
  * ============================================================================ */
 
-export async function exportAjkPdf(ajkRec, tetapan = {}) {
-  const popup = prepareIframeDownloadPopup();
-  try {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+async function renderAjkOnCurrentPage(doc, ajkRec, tetapan = {}) {
   const startY = await drawFormalHeader(
     doc,
     'SENARAI AHLI JAWATANKUASA (AJK) MURID',
@@ -1089,10 +1431,433 @@ export async function exportAjkPdf(ajkRec, tetapan = {}) {
     tetapan.pk_koku || SCHOOL_INFO.pkKoku,
     'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
   );
+}
 
+export async function exportAjkPdf(ajkRec, tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    await renderAjkOnCurrentPage(doc, ajkRec, tetapan);
     addPageFooters(doc, `AJK Murid Sesi ${ajkRec.Sesi || '2027'} · ${ajkRec.Unit || ''}`);
     const clean = sanitizeFilename(ajkRec.Unit || 'Unit');
     await savePdfDoc(doc, `AJK_Murid_${clean}_${ajkRec.Sesi || '2027'}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
+export async function exportAjkAllUnitsPdf(unitsList, ajkList = [], tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const ajkByUnit = new Map(ajkList.map((r) => [r.Unit, r]));
+
+    const startY = await drawFormalHeader(
+      doc,
+      'KOMPILASI SENARAI AJK MURID SEMUA UNIT',
+      `SEMUA UNIT KOKURIKULUM · SESI PERSEKOLAHAN ${sesi} · ${ajkList.length} / ${unitsList.length} UNIT`,
+      tetapan
+    );
+
+    const summaryBody = unitsList.map((u, idx) => {
+      const rec = ajkByUnit.get(u.nama);
+      let count = 0;
+      if (rec) {
+        try {
+          const parsed = JSON.parse(rec.Senarai_AJK_JSON || '[]');
+          count = parsed.filter(isAjkAppointed).length;
+        } catch {}
+      }
+      return [
+        idx + 1,
+        u.kategori,
+        u.nama,
+        rec ? `${count} murid` : '-',
+        rec?.Disediakan_Oleh || '-',
+        rec ? 'DIISI' : 'BELUM',
+      ];
+    });
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.0, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 9, halign: 'center' },
+        1: { cellWidth: 34 },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 20, halign: 'center' },
+        4: { cellWidth: 42 },
+        5: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+      },
+      head: [['Bil', 'Kategori', 'Unit Kokurikulum', 'Dilantik', 'Guru Penasihat', 'Status']],
+      body: summaryBody,
+    });
+
+    for (const u of unitsList) {
+      const rec = ajkByUnit.get(u.nama);
+      if (!rec) continue;
+      doc.addPage('a4', 'portrait');
+      await renderAjkOnCurrentPage(doc, rec, tetapan);
+    }
+
+    addPageFooters(doc, `Kompilasi AJK Murid Semua Unit · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Kompilasi_AJK_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
+/* ============================================================================
+ * 6B. CARTA ORGANISASI JAWATANKUASA MURID (PDF VEKTOR BERHIERARKI)
+ * ============================================================================ */
+
+function isAjkAppointed(entry) {
+  if (!entry) return false;
+  const nama = String(entry.nama || '').trim();
+  return Boolean(nama && nama !== '-' && entry.idMurid !== '-');
+}
+
+function drawOrgNodeBox(doc, x, y, w, h, role, entry, variant = 'default') {
+  const filled = isAjkAppointed(entry);
+  const cx = x + w / 2;
+
+  const palette = {
+    chair: {
+      fill: [253, 242, 243],
+      border: [169, 29, 38],
+      badgeBg: [169, 29, 38],
+      badgeTxt: [255, 255, 255],
+      nameTxt: [15, 23, 42],
+      subTxt: [100, 116, 139],
+    },
+    vice: {
+      fill: [15, 23, 42],
+      border: [15, 23, 42],
+      badgeBg: [242, 193, 78],
+      badgeTxt: [15, 23, 42],
+      nameTxt: [255, 255, 255],
+      subTxt: [203, 213, 225],
+    },
+    officer: {
+      fill: [254, 252, 245],
+      border: [212, 160, 23],
+      badgeBg: [254, 243, 199],
+      badgeTxt: [146, 101, 10],
+      nameTxt: [15, 23, 42],
+      subTxt: [100, 116, 139],
+    },
+    subofficer: {
+      fill: [255, 255, 255],
+      border: [203, 213, 225],
+      badgeBg: [241, 245, 249],
+      badgeTxt: [51, 65, 85],
+      nameTxt: [15, 23, 42],
+      subTxt: [100, 116, 139],
+    },
+    member: {
+      fill: [255, 255, 255],
+      border: [199, 210, 254],
+      badgeBg: [238, 242, 255],
+      badgeTxt: [67, 56, 202],
+      nameTxt: [15, 23, 42],
+      subTxt: [100, 116, 139],
+    },
+  };
+
+  const p = filled
+    ? palette[variant] || palette.subofficer
+    : {
+        fill: [248, 250, 252],
+        border: [203, 213, 225],
+        badgeBg: [226, 232, 240],
+        badgeTxt: [71, 85, 105],
+        nameTxt: [148, 163, 184],
+        subTxt: [148, 163, 184],
+      };
+
+  // Card box
+  doc.setFillColor(...p.fill);
+  doc.setDrawColor(...p.border);
+  doc.setLineWidth(filled && (variant === 'chair' || variant === 'vice') ? 0.55 : 0.35);
+  if (!filled) {
+    doc.setLineDashPattern([1.6, 1.4], 0);
+  }
+  doc.roundedRect(x, y, w, h, 2.4, 2.4, 'FD');
+  if (!filled) {
+    doc.setLineDashPattern([], 0);
+  }
+
+  // Role pill badge
+  const roleLabel = String(role || '').toUpperCase();
+  doc.setFont('helvetica', 'bold');
+  let badgeFs = 6.7;
+  doc.setFontSize(badgeFs);
+  const maxPillW = w - 6;
+  while (doc.getTextWidth(roleLabel) + 7 > maxPillW && badgeFs > 5.5) {
+    badgeFs -= 0.25;
+    doc.setFontSize(badgeFs);
+  }
+  const pillW = Math.min(maxPillW, doc.getTextWidth(roleLabel) + 7);
+  const pillH = 4.6;
+  const pillX = cx - pillW / 2;
+  const pillY = y + 2.3;
+
+  doc.setFillColor(...p.badgeBg);
+  doc.roundedRect(pillX, pillY, pillW, pillH, 2.2, 2.2, 'F');
+  doc.setTextColor(...p.badgeTxt);
+  doc.text(roleLabel, cx, pillY + 3.25, { align: 'center' });
+
+  // Student name (auto-fit up to 2 lines)
+  const displayName = filled ? String(entry.nama || '').trim().toUpperCase() : '—';
+  const maxNameW = w - 6.5;
+  doc.setFont('helvetica', filled ? 'bold' : 'normal');
+  doc.setTextColor(...p.nameTxt);
+
+  let nameFs = 8.4;
+  doc.setFontSize(nameFs);
+  let lines = doc.splitTextToSize(displayName, maxNameW);
+  while (lines.length > 2 && nameFs > 6.2) {
+    nameFs -= 0.3;
+    doc.setFontSize(nameFs);
+    lines = doc.splitTextToSize(displayName, maxNameW);
+  }
+  if (lines.length === 2 && nameFs > 7.4) {
+    nameFs = 7.4;
+    doc.setFontSize(nameFs);
+    lines = doc.splitTextToSize(displayName, maxNameW);
+  }
+  if (lines.length > 2) {
+    lines = [lines[0], `${lines[1].slice(0, -1)}…`];
+  }
+
+  if (lines.length === 1) {
+    doc.text(lines[0], cx, y + 13.4, { align: 'center' });
+  } else {
+    doc.text(lines[0], cx, y + 11.4, { align: 'center' });
+    doc.text(lines[1], cx, y + 14.8, { align: 'center' });
+  }
+
+  // Class / subtitle line
+  const subLine = filled ? entry.kelas || '-' : 'Tiada lantikan';
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.3);
+  doc.setTextColor(...p.subTxt);
+  doc.text(subLine, cx, y + h - 3.0, { align: 'center' });
+}
+
+async function renderCartaOrganisasiPages(doc, ajkRec, tetapan = {}, selectedYear = 'semua', startOnNewPage = false) {
+  const sesi = ajkRec.Sesi || tetapan.sesi || SCHOOL_INFO.sesi;
+  const unitName = ajkRec.Unit || 'Unit Kokurikulum';
+  const kategori = ajkRec.Kategori || getUnitMeta(unitName)?.kategori || 'Kokurikulum';
+
+  let list = [];
+  if (Array.isArray(ajkRec.rows)) {
+    list = ajkRec.rows;
+  } else {
+    try {
+      list = JSON.parse(ajkRec.Senarai_AJK_JSON || '[]');
+    } catch {}
+  }
+
+  const mapByKey = {};
+  const mapByJawatan = {};
+  list.forEach((item) => {
+    if (!item) return;
+    if (item.key) mapByKey[item.key] = item;
+    if (item.jawatan) mapByJawatan[String(item.jawatan).trim().toLowerCase()] = item;
+  });
+
+  const byKey = {};
+  JAWATAN_AJK_TEMPLATE.forEach((tpl) => {
+    const match = mapByKey[tpl.key] || mapByJawatan[tpl.jawatan.toLowerCase()];
+    byKey[tpl.key] = match || { key: tpl.key, jawatan: tpl.jawatan, idMurid: '-', nama: '-', kelas: '-' };
+  });
+
+  const yearsToRender = selectedYear === 'semua' ? ['6', '5', '4'] : [String(selectedYear)];
+
+  for (let idx = 0; idx < yearsToRender.length; idx++) {
+    const yr = yearsToRender[idx];
+    if (startOnNewPage || idx > 0) doc.addPage('a4', 'portrait');
+
+    const pengerusi = byKey[`PENGERUSI${yr}`];
+    const naibPengerusi = byKey[`NAIBPENGERUSI${yr}`];
+    const setiausaha = byKey[`SETIAUSAHA${yr}`];
+    const naibSetiausaha = byKey[`NAIBSETIAUSAHA${yr}`];
+    const bendahari = byKey[`BENDAHARI${yr}`];
+    const naibBendahari = byKey[`NAIBBENDAHARI${yr}`];
+    const ajk1 = byKey[`AJK1${yr}`];
+    const ajk2 = byKey[`AJK2${yr}`];
+
+    const activeCount = [
+      pengerusi,
+      naibPengerusi,
+      setiausaha,
+      naibSetiausaha,
+      bendahari,
+      naibBendahari,
+      ajk1,
+      ajk2,
+    ].filter(isAjkAppointed).length;
+
+    const startY = await drawFormalHeader(
+      doc,
+      'CARTA ORGANISASI JAWATANKUASA MURID',
+      `UNIT: ${unitName} · JAWATANKUASA TAHUN ${yr} · SESI ${sesi}`,
+      tetapan
+    );
+
+    // Meta strip
+    const metaY = startY + 1.5;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(14, metaY, 182, 9.5, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.0);
+    doc.setTextColor(51, 65, 85);
+    const guruText = ajkRec.Disediakan_Oleh ? `   |   Guru Penasihat: ${ajkRec.Disediakan_Oleh}` : '';
+    doc.text(`Kategori: ${kategori}${guruText}`, 18, metaY + 6.0);
+
+    doc.setTextColor(169, 29, 38);
+    doc.text(`Dilantik: ${activeCount} / 8 Jawatan`, 192, metaY + 6.0, { align: 'right' });
+
+    // Org chart container card
+    const boxTop = metaY + 13;
+    const boxH = 183;
+    doc.setFillColor(250, 251, 253);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(14, boxTop, 182, boxH, 3, 3, 'FD');
+
+    // Container header strip
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(14.2, boxTop + 0.2, 181.6, 9.3, 2.8, 2.8, 'F');
+    doc.rect(14.2, boxTop + 6, 181.6, 3.5, 'F');
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.line(14, boxTop + 9.5, 196, boxTop + 9.5);
+    // Re-stroke outer container border cleanly on top
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(14, boxTop, 182, boxH, 3, 3, 'S');
+
+    // Accent dot + Year label
+    doc.setFillColor(169, 29, 38);
+    doc.circle(20, boxTop + 4.8, 1.3, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Jawatankuasa Tahun ${yr}`, 23.5, boxTop + 6.0);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`${activeCount} / 8 dilantik`, 192, boxTop + 5.9, { align: 'right' });
+
+    // Org chart geometry
+    const cx = 105;
+    const topW = 96;
+    const topX = cx - topW / 2;
+    const colW = 82;
+    const leftX = 18.5;
+    const rightX = 109.5;
+    const cxL = leftX + colW / 2;
+    const cxR = rightX + colW / 2;
+    const cardH = 23;
+
+    const y1 = boxTop + 14.5; // Pengerusi
+    const y2 = y1 + cardH + 8; // Naib Pengerusi
+    const yT1 = y2 + cardH + 7; // Horizontal T-bar for Level 3
+    const y3a = yT1 + 6; // Setiausaha | Bendahari
+    const y3b = y3a + cardH + 7; // Naib Setiausaha | Naib Bendahari
+    const yT2 = y3b + cardH + 10; // Horizontal T-bar for Level 4
+    const y4 = yT2 + 6; // AJK 1 | AJK 2
+
+    // Connector lines (crisp hierarchy trunk & branches)
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.5);
+    doc.line(cx, y1 + cardH, cx, y2);
+    doc.line(cx, y2 + cardH, cx, yT1);
+    doc.line(cxL, yT1, cxR, yT1);
+    doc.line(cxL, yT1, cxL, y3a);
+    doc.line(cxR, yT1, cxR, y3a);
+    doc.line(cxL, y3a + cardH, cxL, y3b);
+    doc.line(cxR, y3a + cardH, cxR, y3b);
+    doc.line(cx, yT1, cx, yT2);
+    doc.line(cxL, yT2, cxR, yT2);
+    doc.line(cxL, yT2, cxL, y4);
+    doc.line(cxR, yT2, cxR, y4);
+
+    // Draw Org Nodes
+    drawOrgNodeBox(doc, topX, y1, topW, cardH, `Pengerusi Tahun ${yr}`, pengerusi, 'chair');
+    drawOrgNodeBox(doc, topX, y2, topW, cardH, `Naib Pengerusi Tahun ${yr}`, naibPengerusi, 'vice');
+    drawOrgNodeBox(doc, leftX, y3a, colW, cardH, `Setiausaha Tahun ${yr}`, setiausaha, 'officer');
+    drawOrgNodeBox(doc, leftX, y3b, colW, cardH, `Naib Setiausaha Tahun ${yr}`, naibSetiausaha, 'subofficer');
+    drawOrgNodeBox(doc, rightX, y3a, colW, cardH, `Bendahari Tahun ${yr}`, bendahari, 'officer');
+    drawOrgNodeBox(doc, rightX, y3b, colW, cardH, `Naib Bendahari Tahun ${yr}`, naibBendahari, 'subofficer');
+    drawOrgNodeBox(doc, leftX, y4, colW, cardH, `Ahli Jawatankuasa Tahun ${yr} (1)`, ajk1, 'member');
+    drawOrgNodeBox(doc, rightX, y4, colW, cardH, `Ahli Jawatankuasa Tahun ${yr} (2)`, ajk2, 'member');
+
+    // Signatures at bottom of page
+    drawSignatureRow(
+      doc,
+      boxTop + boxH + 10,
+      'DISEDIAKAN OLEH:',
+      ajkRec.Disediakan_Oleh || 'GURU PENASIHAT',
+      `Guru Penasihat ${unitName}, SK Subang Jaya`,
+      'DISAHKAN OLEH:',
+      tetapan.pk_koku || SCHOOL_INFO.pkKoku,
+      'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
+    );
+  }
+}
+
+export async function exportCartaOrganisasiPdf(ajkRec, tetapan = {}, selectedYear = 'semua') {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const sesi = ajkRec.Sesi || tetapan.sesi || SCHOOL_INFO.sesi;
+    const unitName = ajkRec.Unit || 'Unit Kokurikulum';
+    await renderCartaOrganisasiPages(doc, ajkRec, tetapan, selectedYear, false);
+    addPageFooters(doc, `Carta Organisasi AJK Murid Sesi ${sesi} · ${unitName}`);
+    const clean = sanitizeFilename(unitName);
+    const suffix = selectedYear === 'semua' ? '' : `_Tahun${selectedYear}`;
+    await savePdfDoc(doc, `Carta_Organisasi_${clean}${suffix}_${sesi}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
+export async function exportCartaOrganisasiAllUnitsPdf(unitsList, ajkList = [], tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const ajkByUnit = new Map(ajkList.map((r) => [r.Unit, r]));
+    const ordered = unitsList.map((u) => ajkByUnit.get(u.nama)).filter(Boolean);
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+
+    if (ordered.length === 0) {
+      await drawFormalHeader(
+        doc,
+        'KOMPILASI CARTA ORGANISASI AJK MURID',
+        `SEMUA UNIT · SESI ${sesi} · TIADA REKOD`,
+        tetapan
+      );
+    } else {
+      for (let i = 0; i < ordered.length; i++) {
+        await renderCartaOrganisasiPages(doc, ordered[i], tetapan, 'semua', i > 0);
+      }
+    }
+
+    addPageFooters(doc, `Kompilasi Carta Organisasi Semua Unit · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Kompilasi_Carta_Organisasi_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
@@ -1170,6 +1935,104 @@ export async function exportStudentListPdf(title, subtitle, students, tetapan = 
     addPageFooters(doc, `${title} · Jumlah: ${students.length} murid`);
     const clean = sanitizeFilename(subtitle || 'Senarai_Murid').slice(0, 45);
     await savePdfDoc(doc, `Senarai_Murid_${clean}.pdf`, popup);
+  } catch (err) {
+    try { popup?.close(); } catch {}
+    throw err;
+  }
+}
+
+export async function exportStudentListAllUnitsPdf(unitsList, students = [], tetapan = {}) {
+  const popup = prepareIframeDownloadPopup();
+  try {
+    const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+
+    const startY = await drawFormalHeader(
+      doc,
+      'SENARAI AHLI KOKURIKULUM MENGIKUT SEMUA UNIT',
+      `SEMUA 16 UNIT · SESI PERSEKOLAHAN ${sesi} · JUMLAH MURID AKTIF: ${students.length}`,
+      tetapan
+    );
+
+    const summaryBody = unitsList.map((u, idx) => {
+      const members = students.filter(
+        (m) =>
+          m.Unit_Beruniform === u.nama ||
+          m.Kelab_Persatuan === u.nama ||
+          m.Sukan_Permainan === u.nama
+      );
+      const lelaki = members.filter((m) => m.Jantina === 'L').length;
+      const perempuan = members.filter((m) => m.Jantina === 'P').length;
+      return [idx + 1, u.kategori, u.nama, lelaki, perempuan, members.length];
+    });
+
+    autoTable(doc, {
+      ...formalTableDefaults(),
+      startY,
+      margin: { left: 14, right: 14 },
+      styles: { ...formalTableDefaults().styles, fontSize: 8.1, cellPadding: 2.0 },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 38 },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 16, halign: 'center' },
+        4: { cellWidth: 16, halign: 'center' },
+        5: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+      },
+      head: [['Bil', 'Kategori', 'Unit Kokurikulum', 'L', 'P', 'Jumlah']],
+      body: summaryBody,
+    });
+
+    for (const u of unitsList) {
+      const members = students
+        .filter(
+          (m) =>
+            m.Unit_Beruniform === u.nama ||
+            m.Kelab_Persatuan === u.nama ||
+            m.Sukan_Permainan === u.nama
+        )
+        .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
+
+      doc.addPage('a4', 'portrait');
+      const uStartY = await drawFormalHeader(
+        doc,
+        'SENARAI NAMA AHLI UNIT KOKURIKULUM',
+        `${u.nama} (${u.kategori}) · SESI ${sesi} · ${members.length} MURID`,
+        tetapan
+      );
+
+      autoTable(doc, {
+        ...formalTableDefaults(),
+        startY: uStartY,
+        margin: { left: 12, right: 12 },
+        styles: { ...formalTableDefaults().styles, fontSize: 7.8, cellPadding: 1.55 },
+        columnStyles: {
+          0: { cellWidth: 10, halign: 'center' },
+          2: { cellWidth: 26 },
+          3: { cellWidth: 9, halign: 'center' },
+          4: { cellWidth: 40 },
+        },
+        head: [['Bil', 'Nama Murid', 'Kelas', 'J', 'Catatan / Tandatangan']],
+        body:
+          members.length > 0
+            ? members.map((m, i) => [i + 1, m.Nama || '', m.Kelas || '', m.Jantina || '', ''])
+            : [['-', 'Tiada ahli didaftarkan', '-', '-', '-']],
+      });
+
+      drawSignatureRow(
+        doc,
+        (doc.lastAutoTable?.finalY || 160) + 8,
+        'DISEDIAKAN OLEH:',
+        `GURU PENASIHAT ${String(u.nama).toUpperCase()}`,
+        `Unit ${u.nama}, SK Subang Jaya`,
+        'DISAHKAN OLEH:',
+        tetapan.pk_koku || SCHOOL_INFO.pkKoku,
+        'Penolong Kanan Kokurikulum, Sekolah Kebangsaan Subang Jaya'
+      );
+    }
+
+    addPageFooters(doc, `Senarai Ahli Semua 16 Unit · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Senarai_Ahli_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;

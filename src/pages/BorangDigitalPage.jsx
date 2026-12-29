@@ -43,9 +43,11 @@ import { getDriveImagePreviewUrl } from '../services/api';
 import { compressImageFile } from '../utils/imageCompress';
 import {
   exportAjkPdf,
+  exportCartaOrganisasiPdf,
   exportESijilBatch,
   exportLaporanAktivitiPdf,
   exportPenyertaanPdf,
+  exportPenyertaanSinglePdf,
   exportPertandinganPdf,
   exportSwotPdf,
 } from '../utils/pdfEngine';
@@ -524,6 +526,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
                     {u.nama}
                   </option>
                 ))}
+                <option value="Lain-Lain">Lain-Lain</option>
               </select>
             </div>
             <div>
@@ -1691,6 +1694,7 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
                     {u.nama}
                   </option>
                 ))}
+                <option value="Lain-Lain">Lain-Lain</option>
               </select>
             </div>
             <div>
@@ -1783,11 +1787,38 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
                 idleText={`Tekan ${submitLabel} untuk merekodkan penyertaan PAJSK.`}
               />
 
-              <SaveSubmitButton
-                saving={saving}
-                isError={saveFeedback.status === 'error'}
-                label={submitLabel}
-              />
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {form.id && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportPenyertaanSinglePdf(
+                        {
+                          Tarikh: form.tarikh,
+                          Nama_Program: form.namaProgram,
+                          Peringkat: form.peringkat,
+                          Unit: form.unit,
+                          Anjuran: form.anjuran,
+                          Pencapaian: form.pencapaian,
+                          Guru_Pengiring: form.guruPengiring,
+                          Catatan: form.catatan,
+                          senaraiMurid: form.senaraiMurid,
+                        },
+                        tetapan
+                      )
+                    }
+                    className="k-btn-secondary w-full sm:w-auto"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>PDF Program</span>
+                  </button>
+                )}
+                <SaveSubmitButton
+                  saving={saving}
+                  isError={saveFeedback.status === 'error'}
+                  label={submitLabel}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1806,16 +1837,16 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
               className="k-btn-secondary text-xs py-1.5"
             >
               <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-              <span>Export PDF PAJSK</span>
+              <span>Export PDF Keseluruhan</span>
             </button>
             <button
               type="button"
               disabled={records.length === 0}
-              onClick={() => exportPenyertaanExcel('Data_Penyertaan_PAJSK_SKSJ', records)}
+              onClick={() => exportPenyertaanExcel('Data_Penyertaan_Keseluruhan_SKSJ', records)}
               className="k-btn-secondary text-xs py-1.5"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Export Excel PAJSK</span>
+              <span>Export Excel Keseluruhan</span>
             </button>
           </div>
         </div>
@@ -1855,21 +1886,31 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
                     </td>
                     <td className="py-2.5 px-3 font-medium text-zinc-800">{r.Pencapaian}</td>
                     <td className="py-2.5 px-3 text-center font-semibold tabular-nums">{r.Bil_Murid}</td>
-                    <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
-                      <button
-                        type="button"
-                        onClick={() => loadForEdit(r)}
-                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-[#a91d26] hover:bg-[#fdf2f3] transition cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(r)}
-                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-rose-700/80 hover:bg-rose-50 hover:text-red-700 transition cursor-pointer"
-                      >
-                        Padam
-                      </button>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => exportPenyertaanSinglePdf(r, tetapan)}
+                          className="k-btn-primary text-xs py-1.5 px-2.5"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => loadForEdit(r)}
+                          className="k-btn-secondary text-xs py-1.5 px-2.5"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(r)}
+                          className="k-btn-danger py-1.5 px-2.5"
+                        >
+                          Padam
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1886,7 +1927,7 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
           students={db.murid || []}
           initialSelected={form.senaraiMurid}
           title="Pilih Murid Terlibat (Penyertaan / Pencapaian)"
-          defaultUnit={form.unit !== 'Umum / Sekolah' ? form.unit : ''}
+          defaultUnit={form.unit !== 'Umum / Sekolah' && form.unit !== 'Lain-Lain' ? form.unit : ''}
           onConfirm={(picked) => setField('senaraiMurid', picked)}
         />
       )}
@@ -2243,7 +2284,7 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
 }
 
 /* ============================================================================
- * 5. BORANG AJK MURID (TEMPLAT RASMI 24 JAWATAN + PROGRESS SIMPAN + PDF + E-SIJIL)
+ * 5. BORANG AJK MURID (TEMPLAT RASMI 24 JAWATAN + PROGRESS SIMPAN + PDF)
  * ============================================================================ */
 
 const AJK_YEAR_GROUPS = [
@@ -2291,7 +2332,6 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
   const [disediakanOleh, setDisediakanOleh] = useState('');
   const [rows, setRows] = useState(() => buildAjkRowsFromRecord([]));
   const [saving, setSaving] = useState(false);
-  const [generatingAjkCertId, setGeneratingAjkCertId] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState({ status: 'idle' });
   const [orgChartRecord, setOrgChartRecord] = useState(null);
@@ -2300,58 +2340,6 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
   useEffect(() => {
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
-
-  const handleExportAjkCerts = async (recOrLive) => {
-    const key = recOrLive.ID || '__live_ajk__';
-    if (generatingAjkCertId) return;
-    let parsedRows = [];
-    if (Array.isArray(recOrLive.rows)) {
-      parsedRows = recOrLive.rows;
-    } else {
-      try {
-        parsedRows = JSON.parse(recOrLive.Senarai_AJK_JSON || '[]');
-      } catch {}
-    }
-    const recipients = parsedRows
-      .filter((r) => r && r.idMurid !== '-' && String(r.nama || '').trim() && String(r.nama).trim() !== '-')
-      .map((r) => ({
-        nama: r.nama,
-        kelas: r.kelas || '',
-        unit: recOrLive.Unit || unit,
-        pencapaian: r.jawatan || 'AHLI JAWATANKUASA',
-      }));
-
-    if (recipients.length === 0) {
-      showToast('Tiada ahli jawatankuasa dilantik untuk dijana E-Sijil.', 'error');
-      return;
-    }
-
-    setGeneratingAjkCertId(key);
-    try {
-      const sesiVal = recOrLive.Sesi || tetapan.sesi || '2027';
-      const uName = recOrLive.Unit || unit;
-      const meta = getUnitMeta(uName);
-      const unitCode = meta?.id || 'AJK';
-      await exportESijilBatch(
-        recipients,
-        {
-          tajukSijil: 'SIJIL PENGHARGAAN',
-          ayatPengiktirafan: 'di atas jasa bakti dan khidmat cemerlang sebagai',
-          program: `AHLI JAWATANKUASA ${String(uName).toUpperCase()}`,
-          subProgram: `UNIT KOKURIKULUM SK SUBANG JAYA · SESI ${sesiVal}`,
-          siriAwalan: `SKSJ/KOKU/${sesiVal}/AJK-${unitCode}`,
-          tarikh: new Date().toISOString().slice(0, 10),
-          unit: uName,
-        },
-        tetapan
-      );
-      showToast(`E-Sijil Penghargaan AJK (${recipients.length} murid) berjaya dijana.`, 'success');
-    } catch (err) {
-      showToast(err?.message || 'Gagal menjana E-Sijil Penghargaan AJK.', 'error');
-    } finally {
-      setGeneratingAjkCertId('');
-    }
-  };
 
   const isKerjaya = unit === 'Kelab Kerjaya';
 
@@ -2734,32 +2722,6 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
                   <Network className="w-4 h-4 text-[#a91d26]" />
                   <span>Lihat Carta Organisasi</span>
                 </button>
-                {completionStats.appointed > 0 && (
-                  <button
-                    type="button"
-                    disabled={Boolean(generatingAjkCertId)}
-                    onClick={() =>
-                      handleExportAjkCerts({
-                        ID: '__live_ajk__',
-                        Unit: unit,
-                        Sesi: tetapan.sesi || '2027',
-                        rows,
-                      })
-                    }
-                    className="k-btn-secondary min-h-[44px] w-full sm:w-auto py-2.5 px-4 border-amber-300/90 text-amber-900 bg-amber-50/60 hover:bg-amber-50"
-                  >
-                    {generatingAjkCertId === '__live_ajk__' ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#9a7209]" />
-                    ) : (
-                      <Award className="w-4 h-4 text-[#9a7209]" />
-                    )}
-                    <span>
-                      {generatingAjkCertId === '__live_ajk__'
-                        ? 'Menjana E-Sijil...'
-                        : `E-Sijil AJK (${completionStats.appointed})`}
-                    </span>
-                  </button>
-                )}
                 <SaveSubmitButton
                   saving={saving}
                   isError={saveFeedback.status === 'error'}
@@ -2814,21 +2776,6 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
                     </button>
                     <button
                       type="button"
-                      disabled={Boolean(generatingAjkCertId) || appointedCount === 0}
-                      onClick={() => handleExportAjkCerts(rec)}
-                      className="k-btn-secondary min-h-[40px] sm:min-h-0 text-xs py-2 sm:py-1.5 px-3 sm:px-2.5 border-amber-300/90 text-amber-900 bg-amber-50/60 hover:bg-amber-50"
-                    >
-                      {generatingAjkCertId === rec.ID ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9a7209]" />
-                      ) : (
-                        <Award className="w-3.5 h-3.5 text-[#9a7209]" />
-                      )}
-                      <span>
-                        {generatingAjkCertId === rec.ID ? 'Menjana...' : `E-Sijil AJK (${appointedCount})`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => exportAjkPdf(rec, tetapan)}
                       className="k-btn-secondary min-h-[40px] sm:min-h-0 text-xs py-2 sm:py-1.5 px-3 sm:px-2.5"
                     >
@@ -2865,7 +2812,11 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
         onClose={() => setOrgChartRecord(null)}
         record={orgChartRecord}
         tetapan={tetapan}
-        onExportPdf={orgChartRecord ? () => exportAjkPdf(orgChartRecord, tetapan) : undefined}
+        onExportPdf={
+          orgChartRecord
+            ? (selectedYear) => exportCartaOrganisasiPdf(orgChartRecord, tetapan, selectedYear)
+            : undefined
+        }
       />
     </div>
   );

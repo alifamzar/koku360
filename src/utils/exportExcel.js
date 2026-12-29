@@ -203,6 +203,6 @@ export function exportPenyertaanExcel(filename, records) {
   });
   const ws = buildAutoSizedSheet(flatRows);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Penyertaan_PAJSK');
+  XLSX.utils.book_append_sheet(wb, ws, 'Penyertaan_Keseluruhan');
   saveWorkbook(wb, filename);
 }

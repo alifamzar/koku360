@@ -330,11 +330,15 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
             {onExportPdf && (
               <button
                 type="button"
-                onClick={onExportPdf}
+                onClick={() => onExportPdf(selectedYear)}
                 className="k-btn-secondary text-xs py-1.5 px-3"
               >
                 <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-                <span>Muat Turun PDF AJK</span>
+                <span>
+                  {selectedYear === 'semua'
+                    ? 'Muat Turun PDF Carta Organisasi'
+                    : `Muat Turun PDF Carta Organisasi (Tahun ${selectedYear})`}
+                </span>
               </button>
             )}
             <button type="button" onClick={onClose} className="k-btn-primary text-xs py-1.5 px-4">
