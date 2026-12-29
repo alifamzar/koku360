@@ -165,6 +165,10 @@ export default function KehadiranPage({
   );
 
   useEffect(() => {
+    fullYearCacheRef.current = null;
+  }, [db]);
+
+  useEffect(() => {
     setPageIdx(1);
     setQuery('');
     setTakwimCat(unitMeta.kategori);
@@ -247,7 +251,7 @@ export default function KehadiranPage({
       if (type === 'pdf') {
         await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, db.tetapan, popup);
       } else {
-        exportAttendanceFullYearExcel(
+        await exportAttendanceFullYearExcel(
           `Kehadiran_Penuh_Koku_SKSJ_${sesi}`,
           UNITS,
           allMatrixRows,

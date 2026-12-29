@@ -40,7 +40,7 @@ function saveWorkbook(wb, filename, existingPopup = null) {
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerBlobDownload(blob, filename, { extension: '.xlsx', existingPopup: popup });
+  return triggerBlobDownload(blob, filename, { extension: '.xlsx', existingPopup: popup });
 }
 
 export function exportStudentsExcel(filename, students) {
@@ -155,7 +155,7 @@ export function exportAttendanceFullYearExcel(
   });
   XLSX.utils.book_append_sheet(wb, buildAutoSizedSheet(detailRows), 'Matriks_Semua_Unit');
 
-  saveWorkbook(wb, filename, existingPopup);
+  return saveWorkbook(wb, filename, existingPopup);
 }
 
 export function exportPenyertaanExcel(filename, records) {

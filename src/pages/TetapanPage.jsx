@@ -81,9 +81,12 @@ export default function TetapanPage({
   const [kehadiranTestInfo, setKehadiranTestInfo] = useState(null);
   const [saving, setSaving] = useState(false);
   const [schoolFeedback, setSchoolFeedback] = useState({ status: 'idle' });
-  const [gbSign, setGbSign] = useState(
-    () => String(tetapan.gb_signature_dataurl || '').trim() || getGbSignatureDataUrl()
-  );
+  const [gbSign, setGbSign] = useState(() => {
+    if (Object.prototype.hasOwnProperty.call(tetapan, 'gb_signature_dataurl')) {
+      return String(tetapan.gb_signature_dataurl || '').trim();
+    }
+    return getGbSignatureDataUrl();
+  });
   const [savingSign, setSavingSign] = useState(false);
   const [studentPage, setStudentPage] = useState(1);
 
@@ -92,9 +95,12 @@ export default function TetapanPage({
   }, [tetapan.kehadiran_sheet_url, tetapan.kehadiran_sheet_id]);
 
   useEffect(() => {
-    const synced = String(tetapan.gb_signature_dataurl || '').trim();
-    if (synced) setGbSign(synced);
-  }, [tetapan.gb_signature_dataurl]);
+    if (Object.prototype.hasOwnProperty.call(tetapan, 'gb_signature_dataurl')) {
+      const synced = String(tetapan.gb_signature_dataurl || '').trim();
+      setGbSign(synced);
+      setGbSignatureDataUrl(synced);
+    }
+  }, [tetapan]);
 
   const [schoolForm, setSchoolForm] = useState({
     nama_sekolah: tetapan.nama_sekolah || SCHOOL_INFO.nama,

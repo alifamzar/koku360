@@ -279,7 +279,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
     }
   };
 
-  const handleDownloadCurrentPdf = () => {
+  const handleDownloadCurrentPdf = async () => {
     const payload = {
       Unit: selectedUnit,
       Perjumpaan: perjumpaan,
@@ -297,15 +297,23 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
       Disediakan_Oleh: form.disediakanOleh,
       Disahkan_Oleh: form.disahkanOleh || defaultPkKoku,
     };
-    exportRphSinglePdf(payload, tetapan);
+    try {
+      await exportRphSinglePdf(payload, tetapan);
+    } catch (err) {
+      showToast(err?.message || 'Gagal menjana PDF RPH.', 'error');
+    }
   };
 
-  const handleDownloadCompilation = () => {
+  const handleDownloadCompilation = async () => {
     if (unitRphs.length === 0) {
       showToast(`Belum ada RPH disimpan bagi unit ${selectedUnit}.`, 'error');
       return;
     }
-    exportRphCompilationPdf(selectedUnit, unitRphs, tetapan);
+    try {
+      await exportRphCompilationPdf(selectedUnit, unitRphs, tetapan);
+    } catch (err) {
+      showToast(err?.message || 'Gagal menjana kompilasi PDF RPH.', 'error');
+    }
   };
 
   const submitLabel = existingRph ? 'Kemaskini RPH' : 'Simpan RPH';

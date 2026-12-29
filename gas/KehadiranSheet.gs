@@ -479,8 +479,8 @@ function buildUnitSheet_(ss, unit) {
   // Nyahbeku & bersihkan semua baris lama (termasuk kolum U & baris 155-156 jika naik taraf dari versi lama)
   sheet.setFrozenRows(0);
   sheet.setFrozenColumns(0);
-  var clearRows = Math.max(sheet.getMaxRows(), ROW_TEACHER_SUM + 6);
-  var clearCols = Math.max(sheet.getMaxColumns(), 21);
+  var clearRows = sheet.getMaxRows();
+  var clearCols = sheet.getMaxColumns();
   sheet.showRows(ROW_HIDDEN_GAP);
   sheet.getRange(1, 1, clearRows, clearCols).breakApart().clearFormat().clearDataValidations();
   sheet.clearConditionalFormatRules();
@@ -586,6 +586,7 @@ function buildUnitSheet_(ss, unit) {
     });
     sheet.getRange(ROW_STUDENT_START, 2, MAX_STUDENTS, 18).setValues(existingStudents);
   } else {
+    sheet.getRange(ROW_STUDENT_START, 2, MAX_STUDENTS, 3).clearContent();
     checkRange.setValues(defaultChecks);
   }
 
@@ -616,6 +617,8 @@ function buildUnitSheet_(ss, unit) {
   sheet.getRange('A137:T137').setBackground('#e2e8f0').setFontColor('#0f172a').setFontWeight('bold').setFontSize(9.5)
     .setBorder(true, true, true, true, true, true, '#94a3b8', SpreadsheetApp.BorderStyle.SOLID);
   sheet.setRowHeight(ROW_STUDENT_SUM, 26);
+  // Bersihkan Baris 138 (sisa baris lama "PERATUS KEHADIRAN SESI (%)" supaya betul-betul kosong)
+  sheet.getRange(138, 1, 1, COL_TOTAL).clearContent();
   sheet.setRowHeight(138, 12);
 
   // --- ROW 139..152: BAHAGIAN KEHADIRAN GURU PENASIHAT (Guru boleh isi nama di C140:D151!) ---

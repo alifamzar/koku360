@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -59,10 +59,13 @@ export default function BorangDigitalPage({ db, myUnits, onSaveAction, showToast
   const tetapan = db.tetapan || {};
   const defaultUnit = myUnits[0] || UNITS[0].nama;
 
-  const handlePanelDirtyChange = (dirty) => {
-    panelDirtyRef.current = Boolean(dirty);
-    onDirtyChange?.(Boolean(dirty));
-  };
+  const handlePanelDirtyChange = useCallback(
+    (dirty) => {
+      panelDirtyRef.current = Boolean(dirty);
+      onDirtyChange?.(Boolean(dirty));
+    },
+    [onDirtyChange]
+  );
 
   useEffect(() => {
     return () => {
@@ -367,34 +370,28 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
 
     try {
       const meta = getUnitMeta(form.unit);
-      const allImagesEmbeddable =
-        form.gambarList.length > 0 &&
-        form.gambarList.every((src) => typeof src === 'string' && src.startsWith('data:image/'));
-      // Jana semula PDF jika semua gambar adalah base64 (baharu) atau belum ada PDF_URL.
-      // Jika sedang edit rekod lama dengan gambar arkib Drive, kekalkan PDF Drive sedia ada kecuali semua gambar dimuat naik semula.
-      const shouldRegeneratePdf = allImagesEmbeddable || !form.pdfUrl;
-      const pdfBase64 = shouldRegeneratePdf
-        ? await exportLaporanAktivitiPdf(
-            {
-              Unit: form.unit,
-              Nama_Program: form.namaProgram.trim(),
-              Tarikh: form.tarikh,
-              Masa: form.masa,
-              Tempat: form.tempat.trim(),
-              Anjuran: form.anjuran,
-              Peringkat: form.peringkat,
-              Bil_Murid: form.bilMurid,
-              Bil_Guru: form.bilGuru,
-              Objektif: form.objektif.trim(),
-              Ringkasan: form.ringkasan.trim(),
-              Impak: form.impak.trim(),
-              Disediakan_Oleh: form.disediakanOleh.trim(),
-              gambarList: form.gambarList,
-            },
-            tetapan,
-            { returnBase64: true }
-          )
-        : '';
+      // Sentiasa jana semula PDF (exportLaporanAktivitiPdf menarik semula gambar Drive secara automatik)
+      // supaya fail PDF Arkib Drive sentiasa sepadan dengan suntingan teks & gambar terkini.
+      const pdfBase64 = await exportLaporanAktivitiPdf(
+        {
+          Unit: form.unit,
+          Nama_Program: form.namaProgram.trim(),
+          Tarikh: form.tarikh,
+          Masa: form.masa,
+          Tempat: form.tempat.trim(),
+          Anjuran: form.anjuran,
+          Peringkat: form.peringkat,
+          Bil_Murid: form.bilMurid,
+          Bil_Guru: form.bilGuru,
+          Objektif: form.objektif.trim(),
+          Ringkasan: form.ringkasan.trim(),
+          Impak: form.impak.trim(),
+          Disediakan_Oleh: form.disediakanOleh.trim(),
+          gambarList: form.gambarList,
+        },
+        tetapan,
+        { returnBase64: true }
+      );
 
       const res = await onSaveAction('saveLaporanAktiviti', {
         data: { ...form, kategori: meta?.kategori || 'Kokurikulum', pdfBase64 },
@@ -906,15 +903,22 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
       .filter(Boolean);
     if (lines.length === 0) return;
 
-    const added = lines.map((line, i) => {
-      const cols = line.includes('\t') ? line.split('\t') : line.split(',');
-      return {
-        idMurid: `CUSTOM_${Date.now()}_${i}`,
-        nama: (cols[0] || '').trim().toUpperCase(),
-        kelas: (cols[1] || '').trim(),
-        unit: (cols[2] || (unit !== 'Semua Unit Kokurikulum' ? unit : '')).trim(),
-      };
-    });
+    const added = lines
+      .map((line, i) => {
+        const cols = line.includes('\t') ? line.split('\t') : line.split(',');
+        return {
+          idMurid: `CUSTOM_${Date.now()}_${i}`,
+          nama: (cols[0] || '').trim().toUpperCase(),
+          kelas: (cols[1] || '').trim(),
+          unit: (cols[2] || (unit !== 'Semua Unit Kokurikulum' ? unit : '')).trim(),
+        };
+      })
+      .filter((m) => m.nama);
+
+    if (added.length === 0) {
+      showToast('Tiada nama murid yang sah ditemui dalam teks yang ditampal.', 'error');
+      return;
+    }
 
     const cur = groups[pasteRankIdx].murid;
     updateGroup(pasteRankIdx, { murid: [...cur, ...added] });
@@ -1054,7 +1058,12 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
     } catch {}
     const mapped = KEDUDUKAN_PERTANDINGAN.map((rank) => {
       const found = parsed.find((p) => p.kedudukan === rank);
-      return found || { kedudukan: rank, labelKumpulan: '', murid: [] };
+      if (!found) return { kedudukan: rank, labelKumpulan: '', murid: [] };
+      return {
+        kedudukan: rank,
+        labelKumpulan: found.labelKumpulan || '',
+        murid: Array.isArray(found.murid) ? found.murid : [],
+      };
     });
     setEditId(rec.ID);
     setNamaPertandingan(rec.Nama_Pertandingan || '');
@@ -2183,47 +2192,51 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
         <div className="px-5 py-3 border-b border-zinc-200/80 bg-zinc-50/50 text-sm font-semibold text-zinc-900">
           Rekod Analisis SWOT ({records.length})
         </div>
-        <div className="divide-y divide-zinc-100">
-          {records.map((r) => (
-            <div
-              key={r.ID}
-              className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/60"
-            >
-              <div>
-                <div className="font-semibold text-sm text-zinc-950">
-                  {r.Unit} · <span className="text-zinc-600 font-medium">{r.Fasa}</span>
+        {records.length === 0 ? (
+          <div className="p-6 text-xs text-zinc-500">Belum ada rekod Analisis SWOT disimpan.</div>
+        ) : (
+          <div className="divide-y divide-zinc-100">
+            {records.map((r) => (
+              <div
+                key={r.ID}
+                className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/60"
+              >
+                <div>
+                  <div className="font-semibold text-sm text-zinc-950">
+                    {r.Unit} · <span className="text-zinc-600 font-medium">{r.Fasa}</span>
+                  </div>
+                  <div className="text-xs text-zinc-500">
+                    {formatTarikhDMY(r.Tarikh)} · Oleh: {r.Disediakan_Oleh || '-'}
+                  </div>
                 </div>
-                <div className="text-xs text-zinc-500">
-                  {formatTarikhDMY(r.Tarikh)} · Oleh: {r.Disediakan_Oleh || '-'}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => exportSwotPdf(r, tetapan)}
+                    className="k-btn-primary text-xs py-1.5 px-2.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnit(r.Unit);
+                      setFasa(r.Fasa);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="k-btn-secondary text-xs py-1.5 px-2.5"
+                  >
+                    Edit
+                  </button>
+                  <button type="button" onClick={() => handleDelete(r)} className="k-btn-danger py-1.5 px-2.5">
+                    Padam
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => exportSwotPdf(r, tetapan)}
-                  className="k-btn-primary text-xs py-1.5 px-2.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnit(r.Unit);
-                    setFasa(r.Fasa);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="k-btn-secondary text-xs py-1.5 px-2.5"
-                >
-                  Edit
-                </button>
-                <button type="button" onClick={() => handleDelete(r)} className="k-btn-danger py-1.5 px-2.5">
-                  Padam
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

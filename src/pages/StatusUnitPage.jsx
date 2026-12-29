@@ -79,8 +79,11 @@ export default function StatusUnitPage({ db, onOpenUnitAction }) {
           a.unit.nama.localeCompare(b.unit.nama)
       )
       .slice(0, 3);
-    return { avgPct, lengkapRph, topProactive };
-  }, [unitRows, minP]);
+    const pertandinganCount = (db.pertandingan || []).length;
+    const penyertaanCount = (db.penyertaan || []).length;
+    const totalPajskRecords = pertandinganCount + penyertaanCount;
+    return { avgPct, lengkapRph, topProactive, pertandinganCount, penyertaanCount, totalPajskRecords };
+  }, [unitRows, minP, db.pertandingan, db.penyertaan]);
 
   return (
     <div className="space-y-6">
@@ -184,10 +187,10 @@ export default function StatusUnitPage({ db, onOpenUnitAction }) {
               </span>
             </div>
             <div className="mt-3 text-2xl sm:text-[26px] font-display font-extrabold text-slate-950 tabular-nums leading-none">
-              {(db.pertandingan || []).length} / {(db.penyertaan || []).length}
+              {summary.totalPajskRecords}
             </div>
             <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-slate-500">
-              Pertandingan &amp; penyertaan
+              {summary.pertandinganCount} pertandingan · {summary.penyertaanCount} penyertaan
             </div>
           </div>
         </div>
@@ -319,40 +322,42 @@ export default function StatusUnitPage({ db, onOpenUnitAction }) {
                       </span>
                     </div>
                   </td>
-                  <td className="py-3 px-5 text-right whitespace-nowrap space-x-1">
-                    <button
-                      type="button"
-                      onClick={() => onOpenUnitAction('kehadiran', row.unit.nama)}
-                      className="min-h-[44px] sm:min-h-[36px] px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold text-[#a91d26] hover:bg-[#fdf2f3] transition cursor-pointer inline-flex items-center"
-                    >
-                      Hadir
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenUnitAction('rph', row.unit.nama)}
-                      className="min-h-[44px] sm:min-h-[36px] px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer inline-flex items-center"
-                    >
-                      RPH
-                    </button>
-                    {(() => {
-                      const driveInfo = resolveUnitDriveLink(row.unit, activeSesi);
-                      if (!driveInfo) return null;
-                      return (
-                        <a
-                          href={driveInfo.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={
-                            driveInfo.isArchive
-                              ? `Buka folder Arkib ${driveInfo.year} (folder ${activeSesi} belum dikemaskini)`
-                              : `Buka folder Sesi ${driveInfo.year}`
-                          }
-                          className="min-h-[44px] sm:min-h-[36px] px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-[#a91d26] transition inline-flex items-center"
-                        >
-                          {driveInfo.isArchive ? `Fail ${driveInfo.year} ↗` : 'Fail ↗'}
-                        </a>
-                      );
-                    })()}
+                  <td className="py-3 px-5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenUnitAction('kehadiran', row.unit.nama)}
+                        className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-2 sm:py-1 rounded-lg text-xs font-semibold bg-[#fdf2f3] text-[#a91d26] border border-[#f5cfd3] hover:bg-[#a91d26] hover:text-white hover:border-[#a91d26] shadow-2xs transition cursor-pointer inline-flex items-center justify-center"
+                      >
+                        Kehadiran
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenUnitAction('rph', row.unit.nama)}
+                        className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-2 sm:py-1 rounded-lg text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:border-slate-300 hover:text-slate-950 shadow-2xs transition cursor-pointer inline-flex items-center justify-center"
+                      >
+                        RPH
+                      </button>
+                      {(() => {
+                        const driveInfo = resolveUnitDriveLink(row.unit, activeSesi);
+                        if (!driveInfo) return null;
+                        return (
+                          <a
+                            href={driveInfo.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={
+                              driveInfo.isArchive
+                                ? `Buka folder Arkib ${driveInfo.year} (folder ${activeSesi} belum dikemaskini)`
+                                : `Buka folder Sesi ${driveInfo.year}`
+                            }
+                            className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-2 sm:py-1 rounded-lg text-xs font-semibold bg-slate-50 text-slate-600 border border-slate-200/90 hover:bg-white hover:border-[#e8b4b8] hover:text-[#a91d26] shadow-2xs transition inline-flex items-center justify-center"
+                          >
+                            {driveInfo.isArchive ? `Fail ${driveInfo.year} ↗` : 'Fail ↗'}
+                          </a>
+                        );
+                      })()}
+                    </div>
                   </td>
                 </tr>
               ))}
