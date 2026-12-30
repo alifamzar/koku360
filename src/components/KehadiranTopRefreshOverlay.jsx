@@ -46,8 +46,8 @@ export default function KehadiranTopRefreshOverlay({
         }`}
       />
 
-      {/* 3. Pil Status Terapung di Tengah Atas (di bawah header pada telefon, tengah header pada desktop) */}
-      <div className="absolute top-[74px] sm:top-3.5 inset-x-0 px-3 sm:px-6 flex justify-center lg:pl-64">
+      {/* 3. Pil Status Terapung di Tengah Atas (di bawah header pada telefon/tablet, tengah header pada desktop) */}
+      <div className="absolute top-[74px] lg:top-3.5 inset-x-0 px-3 sm:px-6 flex justify-center lg:pl-64">
         <div
           role={active ? 'status' : undefined}
           aria-live={active ? 'polite' : undefined}

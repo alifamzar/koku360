@@ -238,7 +238,7 @@ export default function TetapanPage({
         }
         return true;
       })
-      .sort((a, b) => `${a.Kelas} ${a.Nama}`.localeCompare(`${b.Kelas} ${b.Nama}`));
+      .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [students, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
 
   useEffect(() => {
@@ -252,6 +252,9 @@ export default function TetapanPage({
     setSelectedKelas('Semua');
     setQuery('');
     setStudentFeedback({ status: 'idle' });
+    if (nextCohort === 'tahun3' && !t3Db && !loadingT3 && onReloadTahun3) {
+      onReloadTahun3(false);
+    }
   };
 
   useEffect(() => {
@@ -300,6 +303,12 @@ export default function TetapanPage({
   const handleLockAdmin = () => {
     setShowAddModal(false);
     setPassForm({ currentPass: '', newPass: '', confirmPass: '' });
+    setSchoolFeedback({ status: 'idle' });
+    setPassFeedback({ status: 'idle' });
+    setStudentFeedback({ status: 'idle' });
+    setKehadiranTestInfo(null);
+    setKehadiranT3TestInfo(null);
+    setAdminError('');
     onAdminLock();
     showToast('Mod Admin telah dikunci semula.', 'info');
   };
@@ -395,21 +404,30 @@ export default function TetapanPage({
   const handleTestAndSaveUrl = async () => {
     const trimmed = urlInput.trim();
     if (!trimmed) {
-      setGasUrl('');
-      if (DEFAULT_GAS_URL.trim()) {
-        setUrlInput(DEFAULT_GAS_URL.trim());
-        showToast('Tetapan pelayar dikosongkan — kembali kepada URL GAS lalai sekolah.', 'info');
-      } else {
-        showToast('URL GAS dikosongkan — bertukar ke Mod Demo.', 'info');
+      setTesting(true);
+      try {
+        setGasUrl('');
+        setKehadiranTestInfo(null);
+        setKehadiranT3TestInfo(null);
+        if (DEFAULT_GAS_URL.trim()) {
+          setUrlInput(DEFAULT_GAS_URL.trim());
+          showToast('Tetapan pelayar dikosongkan — kembali kepada URL GAS lalai sekolah.', 'info');
+        } else {
+          showToast('URL GAS dikosongkan — bertukar ke Mod Demo.', 'info');
+        }
+        await onReload(true);
+        if (onReloadTahun3) await onReloadTahun3(true);
+      } finally {
+        setTesting(false);
       }
-      await onReload(true);
-      if (onReloadTahun3) await onReloadTahun3(true);
       return;
     }
     setTesting(true);
     try {
       await testGasConnection(trimmed);
       setGasUrl(trimmed);
+      setKehadiranTestInfo(null);
+      setKehadiranT3TestInfo(null);
       showToast('Sambungan Google Apps Script berjaya. Memuat data Google Sheets...', 'success');
       await onReload(true);
       if (onReloadTahun3) await onReloadTahun3(true);
@@ -615,9 +633,12 @@ export default function TetapanPage({
     setSavingSign(true);
     try {
       const dataUrl = await readTransparentPng(file);
+      const res = await onSaveAction('saveTetapan', { data: { gb_signature_dataurl: dataUrl } });
+      if (!res || res.ok !== true) {
+        throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
+      }
       setGbSignatureDataUrl(dataUrl);
       setGbSign(dataUrl);
-      await onSaveAction('saveTetapan', { data: { gb_signature_dataurl: dataUrl } });
       showToast(
         'Tandatangan Guru Besar disimpan ke Google Sheets (disegerakkan ke semua peranti guru).',
         'success'
@@ -631,11 +652,21 @@ export default function TetapanPage({
   };
 
   const clearSignature = async () => {
+    const ok = await confirm({
+      title: 'Buang Tandatangan Digital?',
+      message: 'Buang imej tandatangan digital Guru Besar daripada semua E-Sijil untuk semua guru?',
+      confirmLabel: 'Buang Tandatangan',
+      variant: 'danger',
+    });
+    if (!ok) return;
     setSavingSign(true);
     try {
+      const res = await onSaveAction('saveTetapan', { data: { gb_signature_dataurl: '' } });
+      if (!res || res.ok !== true) {
+        throw new Error(res?.error || 'Pengesahan padam tidak diterima daripada pelayan.');
+      }
       setGbSignatureDataUrl('');
       setGbSign('');
-      await onSaveAction('saveTetapan', { data: { gb_signature_dataurl: '' } });
       showToast('Imej tandatangan digital Guru Besar telah dibuang daripada sistem.', 'info');
     } catch (err) {
       showToast(err?.message || 'Gagal membuang tandatangan digital.', 'error');
@@ -1160,7 +1191,7 @@ export default function TetapanPage({
                   <code className="font-mono bg-white px-1 rounded border border-slate-200">
                     setupDatabase
                   </code>{' '}
-                  dan klik <strong>Run</strong> (sekali sahaja untuk membina 10 tab automatik).
+                  dan klik <strong>Run</strong> (sekali sahaja untuk membina 12 tab automatik termasuk Tahun 3).
                 </li>
                 <li>
                   Klik <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>,
@@ -1215,7 +1246,10 @@ export default function TetapanPage({
               <input
                 type="text"
                 value={kehadiranUrlInput}
-                onChange={(e) => setKehadiranUrlInput(e.target.value)}
+                onChange={(e) => {
+                  setKehadiranUrlInput(e.target.value);
+                  setKehadiranTestInfo(null);
+                }}
                 placeholder="https://docs.google.com/spreadsheets/d/.../edit atau ID fail"
                 className="k-input font-mono text-xs flex-1"
               />
@@ -1322,7 +1356,10 @@ export default function TetapanPage({
               <input
                 type="text"
                 value={kehadiranT3UrlInput}
-                onChange={(e) => setKehadiranT3UrlInput(e.target.value)}
+                onChange={(e) => {
+                  setKehadiranT3UrlInput(e.target.value);
+                  setKehadiranT3TestInfo(null);
+                }}
                 placeholder="https://docs.google.com/spreadsheets/d/.../edit atau ID fail Tahun 3"
                 className="k-input font-mono text-xs flex-1"
               />
@@ -1732,13 +1769,22 @@ export default function TetapanPage({
                 </div>
               </div>
               {[
-                { key: 'unitBeruniform', label: 'Unit Beruniform', cat: 'Unit Beruniform' },
-                { key: 'kelabPersatuan', label: 'Kelab & Persatuan', cat: 'Kelab & Persatuan' },
-                { key: 'sukanPermainan', label: 'Sukan & Permainan', cat: 'Sukan & Permainan' },
+                { key: 'unitBeruniform', label: 'Unit Beruniform', cat: 'Unit Beruniform', field: 'Unit_Beruniform' },
+                { key: 'kelabPersatuan', label: 'Kelab & Persatuan', cat: 'Kelab & Persatuan', field: 'Kelab_Persatuan' },
+                { key: 'sukanPermainan', label: 'Sukan & Permainan', cat: 'Sukan & Permainan', field: 'Sukan_Permainan' },
               ].map((cfg) => {
                 const selectedVal = studentForm[cfg.key];
                 const curUnitCount = modalCohort === 'tahun3' && selectedVal ? (tahun3UnitCounts[selectedVal] || 0) : 0;
-                const nearLimit = modalCohort === 'tahun3' && !studentForm.idMurid && curUnitCount >= TAHUN3_MAX_STUDENTS;
+                const existingStu =
+                  modalCohort === 'tahun3' && studentForm.idMurid
+                    ? tahun3Students.find((s) => s.ID_Murid === studentForm.idMurid)
+                    : null;
+                const alreadyInUnit = Boolean(existingStu && existingStu[cfg.field] === selectedVal);
+                const nearLimit =
+                  modalCohort === 'tahun3' &&
+                  Boolean(selectedVal) &&
+                  !alreadyInUnit &&
+                  curUnitCount >= TAHUN3_MAX_STUDENTS;
                 return (
                   <div key={cfg.key}>
                     <label className="k-label">{cfg.label}</label>

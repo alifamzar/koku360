@@ -11,7 +11,8 @@ import { CATEGORIES, SCHOOL_INFO, UNITS } from '../data/sksjData';
 
 function resolveUnitDriveLink(unit, activeSesi) {
   const drive = unit.drive || {};
-  const sesiNum = Number(activeSesi);
+  const yearMatch = String(activeSesi || '').match(/\d{4}/);
+  const sesiNum = yearMatch ? Number(yearMatch[0]) : Number(activeSesi);
   if (sesiNum && String(drive[sesiNum] || '').trim()) {
     return { url: String(drive[sesiNum]).trim(), year: sesiNum, isArchive: false };
   }
@@ -33,7 +34,10 @@ export default function StatusUnitPage({ db, onOpenUnitAction }) {
       const sessions = (db.kehadiranSesi || []).filter((s) => s.Unit === u.nama);
       const rphs = (db.rph || []).filter((r) => r.Unit === u.nama);
       const swots = (db.swot || []).filter((s) => s.Unit === u.nama);
-      const ajk = (db.ajk || []).find((a) => a.Unit === u.nama);
+      const ajk =
+        (db.ajk || []).find(
+          (a) => a.Unit === u.nama && String(a.Sesi || '') === String(activeSesi)
+        ) || (db.ajk || []).find((a) => a.Unit === u.nama);
       const members = (db.murid || []).filter(
         (m) =>
           m.Unit_Beruniform === u.nama ||

@@ -39,7 +39,7 @@ import {
   ensureMinProgressDuration,
   formatSaveTime,
 } from '../components/SaveProgressBanner';
-import { getDriveImagePreviewUrl } from '../services/api';
+import { getDriveImagePreviewUrl, resolveDriveImages } from '../services/api';
 import { compressImageFile } from '../utils/imageCompress';
 import {
   exportAjkPdf,
@@ -260,6 +260,16 @@ export default function BorangDigitalPage({ db, myUnits, onSaveAction, showToast
   );
 }
 
+function safeParseArray(raw) {
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 /* ============================================================================
  * 1. LAPORAN AKTIVITI KOKURIKULUM (OPR — 2-4 GAMBAR + PROGRESS SIMPAN)
  * ============================================================================ */
@@ -283,6 +293,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
     disediakanOleh: '',
     gambarList: [],
     pdfUrl: '',
+    statusPk: 'Menunggu Semakan',
   };
 
   const [form, setForm] = useState(emptyForm);
@@ -323,6 +334,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
     if (!files.length) return;
     const remaining = 4 - form.gambarList.length;
     if (remaining <= 0) {
+      e.target.value = '';
       showToast('Maksimum 4 keping gambar dibenarkan.', 'error');
       return;
     }
@@ -330,7 +342,12 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
       const picked = files.slice(0, remaining);
       const compressed = await Promise.all(picked.map((f) => compressImageFile(f, 1100, 0.78)));
       setField('gambarList', [...form.gambarList, ...compressed]);
-      showToast(`${compressed.length} gambar dimampatkan secara automatik.`, 'success');
+      showToast(
+        files.length > remaining
+          ? `${compressed.length} gambar dimampatkan (had maksimum 4 keping).`
+          : `${compressed.length} gambar dimampatkan secara automatik.`,
+        'success'
+      );
     } catch (err) {
       showToast(err.message || 'Gagal memproses gambar.', 'error');
     }
@@ -372,28 +389,40 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
 
     try {
       const meta = getUnitMeta(form.unit);
-      // Sentiasa jana semula PDF (exportLaporanAktivitiPdf menarik semula gambar Drive secara automatik)
-      // supaya fail PDF Arkib Drive sentiasa sepadan dengan suntingan teks & gambar terkini.
-      const pdfBase64 = await exportLaporanAktivitiPdf(
-        {
-          Unit: form.unit,
-          Nama_Program: form.namaProgram.trim(),
-          Tarikh: form.tarikh,
-          Masa: form.masa,
-          Tempat: form.tempat.trim(),
-          Anjuran: form.anjuran,
-          Peringkat: form.peringkat,
-          Bil_Murid: form.bilMurid,
-          Bil_Guru: form.bilGuru,
-          Objektif: form.objektif.trim(),
-          Ringkasan: form.ringkasan.trim(),
-          Impak: form.impak.trim(),
-          Disediakan_Oleh: form.disediakanOleh.trim(),
-          gambarList: form.gambarList,
-        },
-        tetapan,
-        { returnBase64: true }
+      // Tarik semula gambar Drive lebih awal supaya PDF Arkib sedia ada tidak tertindih dengan PDF tanpa gambar jika Drive gagal dicapai.
+      const hasRemoteImages = form.gambarList.some(
+        (src) => typeof src === 'string' && !src.startsWith('data:image/')
       );
+      const resolvedForPdf = hasRemoteImages
+        ? await resolveDriveImages(form.gambarList)
+        : form.gambarList;
+      const keepExistingDrivePdf =
+        Boolean(form.id && form.pdfUrl) &&
+        hasRemoteImages &&
+        resolvedForPdf.length < form.gambarList.length;
+
+      const pdfBase64 = keepExistingDrivePdf
+        ? ''
+        : await exportLaporanAktivitiPdf(
+            {
+              Unit: form.unit,
+              Nama_Program: form.namaProgram.trim(),
+              Tarikh: form.tarikh,
+              Masa: form.masa,
+              Tempat: form.tempat.trim(),
+              Anjuran: form.anjuran,
+              Peringkat: form.peringkat,
+              Bil_Murid: form.bilMurid,
+              Bil_Guru: form.bilGuru,
+              Objektif: form.objektif.trim(),
+              Ringkasan: form.ringkasan.trim(),
+              Impak: form.impak.trim(),
+              Disediakan_Oleh: form.disediakanOleh.trim(),
+              gambarList: resolvedForPdf,
+            },
+            tetapan,
+            { returnBase64: true }
+          );
 
       const res = await onSaveAction('saveLaporanAktiviti', {
         data: {
@@ -405,6 +434,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
           impak: form.impak.trim(),
           disediakanOleh: form.disediakanOleh.trim(),
           kategori: meta?.kategori || 'Kokurikulum',
+          statusPk: form.statusPk || 'Menunggu Semakan',
           pdfBase64,
         },
       });
@@ -424,7 +454,12 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
         status: 'success',
         detail: `${savedTitle} · ${savedUnit}${savedAt ? ` · Disahkan pada ${savedAt}` : ''}`,
       });
-      showToast('Laporan Aktiviti Kokurikulum (OPR) berjaya disimpan.', 'success');
+      showToast(
+        keepExistingDrivePdf
+          ? 'Rekod OPR disimpan (PDF Arkib asal dikekalkan kerana imej Drive tidak dapat ditarik semula).'
+          : 'Laporan Aktiviti Kokurikulum (OPR) berjaya disimpan.',
+        keepExistingDrivePdf ? 'info' : 'success'
+      );
     } catch (err) {
       const errMsg = err?.message || 'Gagal menyimpan laporan aktiviti. Sila cuba semula.';
       setSaveFeedback({ status: 'error', message: errMsg });
@@ -434,11 +469,18 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
     }
   };
 
-  const loadForEdit = (rec) => {
-    let imgs = [];
-    try {
-      imgs = JSON.parse(rec.Gambar_JSON || '[]');
-    } catch {}
+  const loadForEdit = async (rec) => {
+    if (isDirty) {
+      const ok = await confirm({
+        title: 'Perubahan Belum Disimpan',
+        message: 'Anda mempunyai laporan aktiviti yang belum disimpan. Muatkan rekod lain tanpa menyimpan?',
+        confirmLabel: 'Teruskan',
+        cancelLabel: 'Kembali',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
+    const imgs = safeParseArray(rec.Gambar_JSON).filter((x) => typeof x === 'string' && x.trim());
     setForm({
       id: rec.ID,
       unit: rec.Unit || defaultUnit,
@@ -456,6 +498,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
       disediakanOleh: rec.Disediakan_Oleh || '',
       gambarList: imgs,
       pdfUrl: rec.PDF_URL || '',
+      statusPk: rec.Status_PK || 'Menunggu Semakan',
     });
     setIsDirty(false);
     setSaveFeedback({ status: 'idle' });
@@ -1024,18 +1067,19 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
   const runBatchCerts = async (rec, onlyFirst = false) => {
     setGeneratingCert(true);
     try {
-      let pemenang = [];
-      try {
-        pemenang = typeof rec.Pemenang_JSON === 'string' ? JSON.parse(rec.Pemenang_JSON) : rec.pemenang || [];
-      } catch {}
+      const pemenang = safeParseArray(
+        typeof rec.Pemenang_JSON === 'string' ? rec.Pemenang_JSON : rec.pemenang
+      ).filter(Boolean);
 
       const flatRecipients = [];
       pemenang.forEach((grp) => {
-        const isGroup = (grp.murid || []).length > 1;
+        const list = Array.isArray(grp.murid) ? grp.murid : [];
+        const isGroup = list.length > 1;
         const achText = grp.labelKumpulan
           ? `${grp.kedudukan} · ${grp.labelKumpulan}`
           : `${grp.kedudukan} · ${isGroup ? 'Kategori Kumpulan' : 'Kategori Individu'}`;
-        (grp.murid || []).forEach((m) => {
+        list.forEach((m) => {
+          if (!m) return;
           flatRecipients.push({
             tajukSijil: 'SIJIL PENCAPAIAN',
             nama: m.nama,
@@ -1076,13 +1120,20 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
     }
   };
 
-  const loadForEdit = (rec) => {
-    let parsed = [];
-    try {
-      parsed = JSON.parse(rec.Pemenang_JSON || '[]');
-    } catch {}
+  const loadForEdit = async (rec) => {
+    if (isDirty) {
+      const ok = await confirm({
+        title: 'Perubahan Belum Disimpan',
+        message: 'Anda mempunyai rekod pertandingan yang belum disimpan. Muatkan rekod lain tanpa menyimpan?',
+        confirmLabel: 'Teruskan',
+        cancelLabel: 'Kembali',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
+    const parsed = safeParseArray(rec.Pemenang_JSON).filter(Boolean);
     const mapped = KEDUDUKAN_PERTANDINGAN.map((rank) => {
-      const found = parsed.find((p) => p.kedudukan === rank);
+      const found = parsed.find((p) => p && p.kedudukan === rank);
       if (!found) return { kedudukan: rank, labelKumpulan: '', murid: [] };
       return {
         kedudukan: rank,
@@ -1394,12 +1445,14 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
                   </button>
                   <button
                     type="button"
-                    disabled={generatingCert}
+                    disabled={generatingCert || Number(rec.Jumlah_Pemenang || 0) === 0}
                     onClick={() => runBatchCerts(rec, false)}
                     className="k-btn-primary text-xs py-1.5 px-3"
                   >
                     <Award className="w-3.5 h-3.5 text-[#f2c14e]" />
-                    <span>{generatingCert ? 'Menjana...' : `Semua (${rec.Jumlah_Pemenang}) — 1 PDF`}</span>
+                    <span>
+                      {generatingCert ? 'Menjana...' : `Semua (${rec.Jumlah_Pemenang || 0}) — 1 PDF`}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1589,16 +1642,26 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
     }
   };
 
-  const loadForEdit = (rec) => {
-    let list = [];
-    try {
-      list = JSON.parse(rec.Senarai_Murid_JSON || '[]');
-    } catch {}
+  const loadForEdit = async (rec) => {
+    if (isDirty) {
+      const ok = await confirm({
+        title: 'Perubahan Belum Disimpan',
+        message: 'Anda mempunyai rekod penyertaan yang belum disimpan. Muatkan rekod lain tanpa menyimpan?',
+        confirmLabel: 'Teruskan',
+        cancelLabel: 'Kembali',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
+    const list = safeParseArray(rec.Senarai_Murid_JSON).filter(Boolean);
     setForm({
       id: rec.ID,
       tarikh: rec.Tarikh || '',
       namaProgram: rec.Nama_Program || '',
-      peringkat: PERINGKAT_PAJSK_LIST.includes(rec.Peringkat) ? rec.Peringkat : 'Zon / Daerah',
+      peringkat:
+        rec.Peringkat && String(rec.Peringkat).trim()
+          ? String(rec.Peringkat).trim()
+          : PERINGKAT_PAJSK_LIST[0],
       unit: rec.Unit || defaultUnit,
       anjuran: rec.Anjuran || '',
       pencapaian: rec.Pencapaian || 'Penyertaan',
@@ -1692,6 +1755,9 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
                 onChange={(e) => setField('peringkat', e.target.value)}
                 className="k-input"
               >
+                {form.peringkat && !PERINGKAT_PAJSK_LIST.includes(form.peringkat) && (
+                  <option value={form.peringkat}>{form.peringkat}</option>
+                )}
                 {PERINGKAT_PAJSK_LIST.map((p) => (
                   <option key={p} value={p}>
                     {p}
@@ -2008,9 +2074,12 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
   const [disediakanOleh, setDisediakanOleh] = useState('');
   const [saving, setSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  const activeKeyRef = useRef(`${defaultUnit}__${FASA_SWOT[0]}`);
   const [saveFeedback, setSaveFeedback] = useState({ status: 'idle' });
 
   useEffect(() => {
+    isDirtyRef.current = isDirty;
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
@@ -2019,8 +2088,13 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
     [db.swot, unit, fasa]
   );
 
-  // Auto-muat rekod SWOT jika sudah wujud bagi Unit + Fasa dipilih
+  // Auto-muat rekod SWOT jika sudah wujud bagi Unit + Fasa dipilih (jangan timpa suntingan pengguna semasa refresh latar)
   useEffect(() => {
+    const nextKey = `${unit}__${fasa}`;
+    const keyChanged = activeKeyRef.current !== nextKey;
+    if (!keyChanged && isDirtyRef.current) return;
+    activeKeyRef.current = nextKey;
+
     if (existingSwot) {
       setTarikh(existingSwot.Tarikh || new Date().toISOString().slice(0, 10));
       setKekuatan(existingSwot.Kekuatan || '');
@@ -2042,11 +2116,13 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
   }, [unit, fasa, existingSwot, db.swot]);
 
   useEffect(() => {
+    isDirtyRef.current = false;
     setIsDirty(false);
     setSaveFeedback({ status: 'idle' });
   }, [unit, fasa]);
 
   const markDirty = () => {
+    isDirtyRef.current = true;
     setIsDirty(true);
     setSaveFeedback((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
   };
@@ -2401,11 +2477,15 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
   const [rows, setRows] = useState(() => buildAjkRowsFromRecord([]));
   const [saving, setSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  const activeUnitRef = useRef(defaultUnit);
   const [saveFeedback, setSaveFeedback] = useState({ status: 'idle' });
   const [orgChartRecord, setOrgChartRecord] = useState(null);
   const formRef = useRef(null);
+  const activeSesi = String(tetapan.sesi || '2027');
 
   useEffect(() => {
+    isDirtyRef.current = isDirty;
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
@@ -2419,21 +2499,25 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
           m.Kelab_Persatuan === unit ||
           m.Sukan_Permainan === unit
       )
-      .sort((a, b) => a.Nama.localeCompare(b.Nama));
+      .sort((a, b) => String(a.Nama || '').localeCompare(String(b.Nama || '')));
   }, [db.murid, unit]);
 
   const existingRecord = useMemo(
-    () => (db.ajk || []).find((a) => a.Unit === unit),
-    [db.ajk, unit]
+    () =>
+      (db.ajk || []).find(
+        (a) => a.Unit === unit && String(a.Sesi || activeSesi) === activeSesi
+      ),
+    [db.ajk, unit, activeSesi]
   );
 
   // Auto-muat rekod AJK sedia ada mengikut templat tetap 24 jawatan apabila mula dibuka atau bertukar unit
   useEffect(() => {
+    const unitChanged = activeUnitRef.current !== unit;
+    if (!unitChanged && isDirtyRef.current) return;
+    activeUnitRef.current = unit;
+
     if (existingRecord) {
-      let parsed = [];
-      try {
-        parsed = JSON.parse(existingRecord.Senarai_AJK_JSON || '[]');
-      } catch {}
+      const parsed = safeParseArray(existingRecord.Senarai_AJK_JSON).filter(Boolean);
       setRows(buildAjkRowsFromRecord(parsed));
       setDisediakanOleh(existingRecord.Disediakan_Oleh || '');
     } else {
@@ -2445,10 +2529,12 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
   // Reset status pengesahan hanya apabila bertukar unit
   useEffect(() => {
     setSaveFeedback({ status: 'idle' });
+    isDirtyRef.current = false;
     setIsDirty(false);
   }, [unit]);
 
   const markDirty = () => {
+    isDirtyRef.current = true;
     setIsDirty(true);
     setSaveFeedback((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
   };
@@ -2706,7 +2792,7 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
                                   ))}
                                 </optgroup>
                                 {otherStudents.length > 0 && (
-                                  <optgroup label={`Ahli Unit Lain (${otherStudents.length})`}>
+                                  <optgroup label={`Ahli Tahun Lain (${otherStudents.length})`}>
                                     {otherStudents.map((s) => (
                                       <option key={s.ID_Murid} value={s.ID_Murid}>
                                         {s.Nama} ({s.Kelas})

@@ -12,6 +12,10 @@ export function compressImageFile(file, maxDimension = 1200, quality = 0.78) {
       img.onerror = () => reject(new Error('Format gambar tidak disokong.'));
       img.onload = () => {
         let { width, height } = img;
+        if (!width || !height) {
+          reject(new Error('Dimensi gambar tidak sah (0 piksel). Sila pilih fail JPEG/PNG yang sah.'));
+          return;
+        }
         if (width > maxDimension || height > maxDimension) {
           if (width >= height) {
             height = Math.round((height * maxDimension) / width);
@@ -22,12 +26,16 @@ export function compressImageFile(file, maxDimension = 1200, quality = 0.78) {
           }
         }
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Pelayar tidak dapat memproses kanvas imej buat sementara. Sila cuba lagi.'));
+          return;
+        }
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
         resolve(dataUrl);
       };
@@ -49,29 +57,50 @@ export function readTransparentPng(file, maxWidth = 420, maxHeight = 180) {
       const img = new Image();
       img.onerror = () => reject(new Error('Format imej PNG tidak sah.'));
       img.onload = () => {
-        let { width, height } = img;
-        const scale = Math.min(1, maxWidth / width, maxHeight / height);
-        width = Math.max(1, Math.round(width * scale));
-        height = Math.max(1, Math.round(height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/png');
-        if (dataUrl.length > 46000) {
-          // Kecilkan sekali lagi jika masih terlalu besar untuk 1 sel Google Sheets
-          const c2 = document.createElement('canvas');
-          c2.width = Math.max(1, Math.round(width * 0.65));
-          c2.height = Math.max(1, Math.round(height * 0.65));
-          const ctx2 = c2.getContext('2d');
-          ctx2.clearRect(0, 0, c2.width, c2.height);
-          ctx2.drawImage(img, 0, 0, c2.width, c2.height);
-          resolve(c2.toDataURL('image/png'));
+        const origW = img.width;
+        const origH = img.height;
+        if (!origW || !origH) {
+          reject(new Error('Dimensi imej PNG tidak sah (0 piksel).'));
           return;
         }
-        resolve(dataUrl);
+        const baseScale = Math.min(1, maxWidth / origW, maxHeight / origH);
+        let curW = Math.max(1, Math.round(origW * baseScale));
+        let curH = Math.max(1, Math.round(origH * baseScale));
+
+        const renderPng = (w, h) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            throw new Error('Pelayar tidak dapat memproses kanvas PNG buat sementara.');
+          }
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL('image/png');
+        };
+
+        try {
+          let dataUrl = renderPng(curW, curH);
+          let attempts = 0;
+          while (dataUrl.length > 46000 && attempts < 5 && curW > 40 && curH > 20) {
+            curW = Math.max(40, Math.round(curW * 0.72));
+            curH = Math.max(20, Math.round(curH * 0.72));
+            dataUrl = renderPng(curW, curH);
+            attempts++;
+          }
+          if (dataUrl.length > 48500) {
+            reject(
+              new Error(
+                'Fail PNG tandatangan terlalu kompleks/besar untuk disimpan ke Google Sheets. Sila potong (crop) ruang kosong di sekeliling tandatangan dan muat naik semula.'
+              )
+            );
+            return;
+          }
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err);
+        }
       };
       img.src = reader.result;
     };

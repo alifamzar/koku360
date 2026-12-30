@@ -200,9 +200,13 @@ function YearOrgTree({ tahun, byKey }) {
 
 export default function CartaOrganisasiModal({ open, onClose, record, tetapan = {}, onExportPdf }) {
   const [selectedYear, setSelectedYear] = useState('semua');
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   useEffect(() => {
-    if (open) setSelectedYear('semua');
+    if (open) {
+      setSelectedYear('semua');
+      setExportingPdf(false);
+    }
   }, [open, record?.Unit]);
 
   useEffect(() => {
@@ -221,7 +225,8 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
       list = record.rows;
     } else {
       try {
-        list = JSON.parse(record.Senarai_AJK_JSON || '[]');
+        const parsed = JSON.parse(record.Senarai_AJK_JSON || '[]');
+        list = Array.isArray(parsed) ? parsed : [];
       } catch {}
     }
 
@@ -339,14 +344,25 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
             {onExportPdf && (
               <button
                 type="button"
-                onClick={() => onExportPdf(selectedYear)}
+                disabled={exportingPdf}
+                onClick={async () => {
+                  if (exportingPdf) return;
+                  setExportingPdf(true);
+                  try {
+                    await onExportPdf(selectedYear);
+                  } finally {
+                    setExportingPdf(false);
+                  }
+                }}
                 className="k-btn-secondary text-xs py-1.5 px-3"
               >
                 <Download className="w-3.5 h-3.5 text-[#a91d26]" />
                 <span>
-                  {selectedYear === 'semua'
-                    ? 'Muat Turun PDF Carta Organisasi'
-                    : `Muat Turun PDF Carta Organisasi (Tahun ${selectedYear})`}
+                  {exportingPdf
+                    ? 'Menjana PDF...'
+                    : selectedYear === 'semua'
+                      ? 'Muat Turun PDF Carta Organisasi'
+                      : `Muat Turun PDF Carta Organisasi (Tahun ${selectedYear})`}
                 </span>
               </button>
             )}

@@ -3,16 +3,23 @@ import { SCHOOL_INFO, formatTarikhDMY, getUnitMeta } from '../data/sksjData';
 import { prepareIframeDownloadPopup, triggerBlobDownload } from './downloadHelper';
 
 function sanitizeSheetName(title, fallback = 'Data') {
-  let clean = String(title || '').replace(/[\\/?*[\]:]+/g, ' ').trim();
+  let clean = String(title || '')
+    .replace(/[\\/?*[\]:]+/g, ' ')
+    .replace(/^'+|'+$/g, '')
+    .trim();
   if (clean.length > 31) {
-    const meta = getUnitMeta(title);
-    if (meta?.singkatan && meta.singkatan.length <= 31) {
-      clean = meta.singkatan;
+    const t3Prefix = /^T3\s+/i.test(clean);
+    const baseName = t3Prefix ? clean.replace(/^T3\s+/i, '').trim() : clean;
+    const meta = getUnitMeta(title) || getUnitMeta(baseName);
+    if (meta?.singkatan) {
+      const candidate = t3Prefix ? `T3 ${meta.singkatan}` : meta.singkatan;
+      clean = candidate.replace(/[\\/?*[\]:]+/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31);
     } else {
-      clean = clean.slice(0, 31).trim();
+      clean = clean.slice(0, 31).replace(/'+$/g, '').trim();
     }
   }
-  return clean || fallback;
+  if (!clean || clean.toLowerCase() === 'history') return fallback;
+  return clean;
 }
 
 function buildAutoSizedSheet(rows) {
@@ -36,11 +43,20 @@ function buildAutoSizedSheet(rows) {
 
 function saveWorkbook(wb, filename, existingPopup = null) {
   const popup = existingPopup || prepareIframeDownloadPopup();
-  const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([buf], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  return triggerBlobDownload(blob, filename, { extension: '.xlsx', existingPopup: popup });
+  try {
+    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([buf], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    return triggerBlobDownload(blob, filename, { extension: '.xlsx', existingPopup: popup });
+  } catch (err) {
+    if (!existingPopup) {
+      try {
+        popup?.close();
+      } catch {}
+    }
+    throw err;
+  }
 }
 
 export function exportStudentsExcel(filename, students) {
@@ -164,7 +180,8 @@ export function exportPenyertaanExcel(filename, records) {
   records.forEach((rec) => {
     let murid = [];
     try {
-      murid = JSON.parse(rec.Senarai_Murid_JSON || '[]');
+      const parsed = JSON.parse(rec.Senarai_Murid_JSON || '[]');
+      murid = Array.isArray(parsed) ? parsed.filter(Boolean) : [];
     } catch {}
     const tarikh = formatTarikhDMY(rec.Tarikh) || rec.Tarikh || '';
     if (murid.length === 0) {

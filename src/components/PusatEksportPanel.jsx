@@ -53,6 +53,14 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
   const [unitCatFilter, setUnitCatFilter] = useState('Semua');
   const fullYearCacheRef = useRef(null);
   const fullYearT3CacheRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     fullYearCacheRef.current = null;
@@ -124,7 +132,10 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
         .filter((r) => r.Unit === u.nama)
         .sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
       const swots = swotList.filter((s) => s.Unit === u.nama);
-      const ajk = ajkList.find((a) => a.Unit === u.nama) || null;
+      const ajk =
+        ajkList.find((a) => a.Unit === u.nama && String(a.Sesi || '') === String(sesi)) ||
+        ajkList.find((a) => a.Unit === u.nama) ||
+        null;
       map[u.nama] = { members, sessions, rphs, swots, ajk };
     });
     return map;
@@ -149,7 +160,8 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
   };
 
   const collectFullYearAttendanceData = async () => {
-    if (fullYearCacheRef.current) return fullYearCacheRef.current;
+    const cached = fullYearCacheRef.current;
+    if (cached && Date.now() - cached.ts < 30000) return cached.data;
 
     const allSessions = [];
     const allMatrixRows = [];
@@ -159,10 +171,11 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     // Kumpul matriks 16 unit secara berkelompok (4 selari) agar pantas & selamat bagi had GAS
     const queue = [...UNITS];
     const worker = async () => {
-      while (queue.length > 0) {
+      while (queue.length > 0 && mountedRef.current) {
         const u = queue.shift();
         if (!u) return;
         const data = await fetchUnitAttendance(u.nama, false, db);
+        if (!mountedRef.current) return;
         if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
         if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
           allMatrixRows.push(...data.matrix);
@@ -181,13 +194,13 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
           });
         }
         completed++;
-        setFullYearProgress(completed);
+        if (mountedRef.current) setFullYearProgress(completed);
       }
     };
 
     await Promise.all(Array.from({ length: 4 }, () => worker()));
     const result = { allSessions, allMatrixRows };
-    fullYearCacheRef.current = result;
+    fullYearCacheRef.current = { ts: Date.now(), data: result };
     return result;
   };
 
@@ -263,7 +276,8 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
   };
 
   const collectFullYearTahun3AttendanceData = async () => {
-    if (fullYearT3CacheRef.current) return fullYearT3CacheRef.current;
+    const cached = fullYearT3CacheRef.current;
+    if (cached && Date.now() - cached.ts < 30000) return cached.data;
 
     const allSessions = [];
     const allMatrixRows = [];
@@ -272,10 +286,11 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
 
     const queue = [...UNITS];
     const worker = async () => {
-      while (queue.length > 0) {
+      while (queue.length > 0 && mountedRef.current) {
         const u = queue.shift();
         if (!u) return;
         const data = await fetchTahun3UnitAttendance(u.nama, false, t3Db);
+        if (!mountedRef.current) return;
         if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
         if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
           allMatrixRows.push(...data.matrix);
@@ -294,13 +309,13 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
           });
         }
         completed++;
-        setFullYearProgress(completed);
+        if (mountedRef.current) setFullYearProgress(completed);
       }
     };
 
     await Promise.all(Array.from({ length: 4 }, () => worker()));
     const result = { allSessions, allMatrixRows };
-    fullYearT3CacheRef.current = result;
+    fullYearT3CacheRef.current = { ts: Date.now(), data: result };
     return result;
   };
 

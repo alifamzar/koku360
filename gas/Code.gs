@@ -1396,7 +1396,7 @@ function getOrCreateArchiveFolder_(ss, subFolderName) {
 function saveDataUrlToDrive_(folder, dataUrl, fileName) {
   var parts = dataUrl.split(',');
   var meta = parts[0] || '';
-  var mimeMatch = meta.match(/data:([^;]+);base64/);
+  var mimeMatch = meta.match(/data:([^;]+);.*base64/);
   var mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
   var bytes = Utilities.base64Decode(parts[1]);
   var blob = Utilities.newBlob(bytes, mimeType, fileName);
@@ -1821,6 +1821,20 @@ function loadExternalUnitAttendanceDetail_(ss, unitName, cfg) {
   var maxReadRow = defaultTeacherStartRow + 13;
   var lastR = Math.min(maxReadRow, sheet.getLastRow());
   var numCols = Math.min(20, sheet.getLastColumn());
+  if (lastR < 6 || numCols < 1) {
+    return {
+      source: 'external_sheet',
+      unit: unitName,
+      tab: unitMeta.tab,
+      kategori: unitMeta.kategori,
+      sheetUrl: tabUrl,
+      workbookUrl: baseUrl,
+      dates: ['', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+      sessions: [],
+      matrix: [],
+      teachers: []
+    };
+  }
   var block = sheet.getRange(6, 1, Math.max(1, lastR - 5), numCols).getValues();
   // Indeks dalam block: row N berada pada block[N - 6]
   var dateRow = block[0] || [];

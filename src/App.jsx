@@ -96,6 +96,7 @@ export default function App() {
   const [loadingT3, setLoadingT3] = useState(false);
   const [mode, setMode] = useState(() => (isLiveMode() ? 'connecting' : 'demo'));
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
   const [toast, setToast] = useState(null);
@@ -134,12 +135,17 @@ export default function App() {
       try {
         if (hasLoadedRef.current) setRefreshing(true);
         else setLoading(true);
+        setLoadError('');
         const res = await fetchBootstrap(fresh);
         hasLoadedRef.current = true;
         setMode(res.mode);
         setDb(res.data);
+        return res.data;
       } catch (err) {
-        showToast(err.message || 'Gagal memuatkan data portal.', 'error');
+        const msg = err.message || 'Gagal memuatkan data portal.';
+        if (!hasLoadedRef.current) setLoadError(msg);
+        showToast(msg, 'error');
+        return null;
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -184,12 +190,20 @@ export default function App() {
     setUnlocked(true);
   };
 
-  const handleLock = () => {
+  const handleLock = async () => {
+    if (!(await confirmLeaveIfDirty())) return;
     setPortalUnlocked(false);
     setAdminUnlocked(false);
     setUnlocked(false);
     setAdminUnlockedState(false);
     setMobileMenuOpen(false);
+    setPage('utama');
+    setFocusedUnit('');
+    setDb(null);
+    setT3Db(null);
+    setLoadError('');
+    hasLoadedRef.current = false;
+    hasLoadedT3Ref.current = false;
   };
 
   const handleAdminUnlock = (adminPasscode = '') => {
@@ -423,19 +437,19 @@ export default function App() {
                 loadTahun3Data(true);
               }
             }}
-            disabled={refreshing || loadingT3}
+            disabled={loading || refreshing || loadingT3}
             title="Refresh data terkini"
             aria-label="Refresh data terkini"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loadingT3 ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || refreshing || loadingT3 ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
             onClick={handleLock}
             title="Kunci portal"
             aria-label="Kunci portal"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
             <Lock className="w-3.5 h-3.5" />
           </button>
@@ -525,10 +539,32 @@ export default function App() {
 
         {/* Main Workspace Canvas */}
         <main className="flex-1 w-full max-w-[1260px] mx-auto px-4 sm:px-7 py-6">
-          {loading || !db ? (
+          {loading ? (
             <div className="py-28 flex flex-col items-center justify-center gap-3 text-slate-500">
               <RefreshCw className="w-6 h-6 animate-spin text-[#a91d26]" />
               <p className="text-sm font-medium">Memuatkan Koku360 SK Subang Jaya...</p>
+            </div>
+          ) : !db ? (
+            <div className="py-20 max-w-md mx-auto text-center space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-[#a91d26] flex items-center justify-center mx-auto">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display font-bold text-base text-slate-950">
+                  Gagal Memuatkan Data Portal
+                </h2>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {loadError || 'Sambungan ke pelayan Google Apps Script terganggu. Sila semak sambungan internet dan cuba semula.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadData(true)}
+                className="k-btn-primary text-xs py-2.5 px-4"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Cuba Muat Semula</span>
+              </button>
             </div>
           ) : (
             <>

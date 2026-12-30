@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -49,7 +49,11 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit);
   const [perjumpaan, setPerjumpaan] = useState(1);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false);
+  const activeKeyRef = useRef(`${defaultUnit}__1`);
   const [saveFeedback, setSaveFeedback] = useState({ status: 'idle' });
 
   const confirm = useConfirm();
@@ -78,6 +82,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
   }, [initialUnit]);
 
   useEffect(() => {
+    isDirtyRef.current = isDirty;
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
@@ -107,6 +112,11 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
   }, [db.kehadiranSesi, selectedUnit, perjumpaan]);
 
   useEffect(() => {
+    const nextKey = `${selectedUnit}__${perjumpaan}`;
+    const keyChanged = activeKeyRef.current !== nextKey;
+    if (!keyChanged && isDirtyRef.current) return;
+    activeKeyRef.current = nextKey;
+
     const attendanceAhli = linkedAttendance
       ? `${linkedAttendance.Hadir_Murid}/${linkedAttendance.Jumlah_Murid}`
       : '';
@@ -154,17 +164,58 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
         disahkanOleh: defaultPkKoku,
       });
     }
-  }, [selectedUnit, perjumpaan, existingRph, linkedAttendance, defaultPkKoku]);
+  }, [selectedUnit, perjumpaan, existingRph, linkedAttendance, defaultPkKoku, unitRphs]);
 
   // Reset status pengesahan hanya apabila tukar unit atau nombor perjumpaan
   useEffect(() => {
     setSaveFeedback({ status: 'idle' });
+    isDirtyRef.current = false;
     setIsDirty(false);
   }, [selectedUnit, perjumpaan]);
 
   const markDirty = () => {
+    isDirtyRef.current = true;
     setIsDirty(true);
     setSaveFeedback((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
+  };
+
+  const handleSelectUnit = async (nextUnit) => {
+    if (nextUnit === selectedUnit || saving || deleting) return;
+    if (isDirty) {
+      const ok = await confirm({
+        title: 'Perubahan Belum Disimpan',
+        message: 'Anda mempunyai borang RPH yang belum disimpan. Tukar unit tanpa menyimpan?',
+        confirmLabel: 'Tukar Tanpa Simpan',
+        cancelLabel: 'Kembali ke Borang',
+        variant: 'warning',
+      });
+      if (!ok) return;
+      isDirtyRef.current = false;
+      setIsDirty(false);
+    }
+    setSelectedUnit(nextUnit);
+  };
+
+  const handleSelectPerjumpaan = async (nextP, scrollTop = false) => {
+    const pNum = Number(nextP);
+    if (pNum === Number(perjumpaan) || saving || deleting) {
+      if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (isDirty) {
+      const ok = await confirm({
+        title: 'Perubahan Belum Disimpan',
+        message: 'Anda mempunyai borang RPH yang belum disimpan. Tukar perjumpaan tanpa menyimpan?',
+        confirmLabel: 'Tukar Tanpa Simpan',
+        cancelLabel: 'Kembali ke Borang',
+        variant: 'warning',
+      });
+      if (!ok) return;
+      isDirtyRef.current = false;
+      setIsDirty(false);
+    }
+    setPerjumpaan(pNum);
+    if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const setField = (k, v) => {
@@ -174,20 +225,21 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || deleting) return;
 
     if (
-      !form.tempat.trim() ||
-      !form.kehadiranAhli.trim() ||
-      !form.kehadiranGuru.trim() ||
-      !form.tajuk.trim() ||
-      !form.objektif.trim() ||
-      !form.aktiviti.trim() ||
-      !form.refleksi.trim() ||
-      !form.disediakanOleh.trim()
+      !String(form.tarikh || '').trim() ||
+      !String(form.tempat || '').trim() ||
+      !String(form.kehadiranAhli || '').trim() ||
+      !String(form.kehadiranGuru || '').trim() ||
+      !String(form.tajuk || '').trim() ||
+      !String(form.objektif || '').trim() ||
+      !String(form.aktiviti || '').trim() ||
+      !String(form.refleksi || '').trim() ||
+      !String(form.disediakanOleh || '').trim()
     ) {
       const msg =
-        'Sila lengkapkan semua medan wajib (Tempat, Kehadiran, Tajuk, Objektif, Aktiviti, Refleksi dan Disediakan Oleh) sebelum menyimpan.';
+        'Sila lengkapkan semua medan wajib (Tarikh, Tempat, Kehadiran, Tajuk, Objektif, Aktiviti, Refleksi dan Disediakan Oleh) sebelum menyimpan.';
       setSaveFeedback({ status: 'error', message: msg });
       showToast(msg, 'error');
       return;
@@ -206,17 +258,17 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
           perjumpaan: Number(perjumpaan),
           tarikh: form.tarikh,
           hari: getHariFromDate(form.tarikh),
-          masa: form.masa.trim() || DEFAULT_MASA,
-          tempat: form.tempat,
-          kehadiranAhli: form.kehadiranAhli,
-          kehadiranGuru: form.kehadiranGuru,
-          tajuk: form.tajuk.trim(),
-          objektif: form.objektif.trim(),
-          aktiviti: form.aktiviti.trim(),
+          masa: String(form.masa || '').trim() || DEFAULT_MASA,
+          tempat: String(form.tempat || '').trim(),
+          kehadiranAhli: String(form.kehadiranAhli || '').trim(),
+          kehadiranGuru: String(form.kehadiranGuru || '').trim(),
+          tajuk: String(form.tajuk || '').trim(),
+          objektif: String(form.objektif || '').trim(),
+          aktiviti: String(form.aktiviti || '').trim(),
           pikebm: form.pikebm,
-          refleksi: form.refleksi.trim(),
-          disediakanOleh: form.disediakanOleh.trim(),
-          disahkanOleh: form.disahkanOleh.trim() || defaultPkKoku,
+          refleksi: String(form.refleksi || '').trim(),
+          disediakanOleh: String(form.disediakanOleh || '').trim(),
+          disahkanOleh: String(form.disahkanOleh || '').trim() || defaultPkKoku,
         },
       });
 
@@ -227,11 +279,12 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
       await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
 
+      isDirtyRef.current = false;
       setIsDirty(false);
       setSaveFeedback({
         status: 'success',
         perjumpaan: Number(perjumpaan),
-        tajuk: form.tajuk.trim(),
+        tajuk: String(form.tajuk || '').trim(),
         savedAt,
       });
       showToast(`RPH ${selectedUnit} Perjumpaan ${perjumpaan} berjaya disimpan.`, 'success');
@@ -245,7 +298,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
   };
 
   const handleDelete = async () => {
-    if (!existingRph || saving) return;
+    if (!existingRph || saving || deleting) return;
     const ok = await confirm({
       title: 'Padam Rekod RPH?',
       message: `Padam RPH ${selectedUnit} Perjumpaan ${perjumpaan} ("${existingRph.Tajuk}")?`,
@@ -253,20 +306,23 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
       variant: 'danger',
     });
     if (!ok) return;
-    setSaving(true);
+    setDeleting(true);
     try {
       await onSaveAction('deleteRph', { id: existingRph.RPH_ID });
+      isDirtyRef.current = false;
       setIsDirty(false);
       setSaveFeedback({ status: 'idle' });
       showToast(`RPH Perjumpaan ${perjumpaan} telah dipadam.`, 'success');
     } catch (err) {
       showToast(err.message || 'Gagal memadam RPH.', 'error');
     } finally {
-      setSaving(false);
+      setDeleting(false);
     }
   };
 
   const handleDownloadCurrentPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
     const payload = {
       Unit: selectedUnit,
       Perjumpaan: perjumpaan,
@@ -288,18 +344,24 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
       await exportRphSinglePdf(payload, tetapan);
     } catch (err) {
       showToast(err?.message || 'Gagal menjana PDF RPH.', 'error');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
   const handleDownloadCompilation = async () => {
+    if (exportingPdf) return;
     if (unitRphs.length === 0) {
       showToast(`Belum ada RPH disimpan bagi unit ${selectedUnit}.`, 'error');
       return;
     }
+    setExportingPdf(true);
     try {
       await exportRphCompilationPdf(selectedUnit, unitRphs, tetapan);
     } catch (err) {
       showToast(err?.message || 'Gagal menjana kompilasi PDF RPH.', 'error');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -323,7 +385,8 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
                 <label className="k-label">Pilih Unit Kokurikulum</label>
                 <select
                   value={selectedUnit}
-                  onChange={(e) => setSelectedUnit(e.target.value)}
+                  disabled={saving || deleting}
+                  onChange={(e) => handleSelectUnit(e.target.value)}
                   className="k-input font-semibold"
                 >
                   {CATEGORIES.map((cat) => (
@@ -355,7 +418,8 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
                 <button
                   key={num}
                   type="button"
-                  onClick={() => setPerjumpaan(num)}
+                  disabled={saving || deleting}
+                  onClick={() => handleSelectPerjumpaan(num)}
                   className={`py-2 px-1 rounded-xl text-xs font-semibold transition cursor-pointer border tabular-nums flex flex-col items-center justify-center ${
                     active
                       ? 'bg-[#a91d26] text-white border-[#a91d26] shadow-xs'
@@ -642,24 +706,26 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
                     <td className="py-3 px-5 text-right whitespace-nowrap space-x-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          setPerjumpaan(Number(r.Perjumpaan));
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-[#a91d26] hover:bg-[#fdf2f3] transition cursor-pointer"
+                        disabled={saving || deleting}
+                        onClick={() => handleSelectPerjumpaan(Number(r.Perjumpaan), true)}
+                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-[#a91d26] hover:bg-[#fdf2f3] transition cursor-pointer disabled:opacity-50"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
+                        disabled={exportingPdf}
                         onClick={async () => {
+                          setExportingPdf(true);
                           try {
                             await exportRphSinglePdf(r, tetapan);
                           } catch (err) {
                             showToast(err?.message || 'Gagal menjana PDF RPH.', 'error');
+                          } finally {
+                            setExportingPdf(false);
                           }
                         }}
-                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer"
+                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer disabled:opacity-50"
                       >
                         PDF
                       </button>
@@ -684,14 +750,16 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={exportingPdf}
             onClick={handleDownloadCurrentPdf}
             className="k-btn-secondary text-xs py-2 px-3.5"
           >
             <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-            <span>PDF Perjumpaan {perjumpaan}</span>
+            <span>{exportingPdf ? 'Menjana PDF...' : `PDF Perjumpaan ${perjumpaan}`}</span>
           </button>
           <button
             type="button"
+            disabled={exportingPdf || unitRphs.length === 0}
             onClick={handleDownloadCompilation}
             className="k-btn-primary text-xs py-2 px-3.5"
           >

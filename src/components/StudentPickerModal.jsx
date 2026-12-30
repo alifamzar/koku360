@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, Search, Square, Users, X } from 'lucide-react';
 import { UNITS } from '../data/sksjData';
 
 function buildPickedMap(initialSelected = []) {
   const map = {};
-  (initialSelected || []).forEach((m) => {
+  (Array.isArray(initialSelected) ? initialSelected : []).forEach((m) => {
+    if (!m) return;
     const id = m.idMurid || m.ID_Murid || m.nama;
+    if (!id) return;
     map[id] = {
       idMurid: m.idMurid || m.ID_Murid || id,
       nama: m.nama || m.Nama || '',
@@ -30,10 +32,13 @@ export default function StudentPickerModal({
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit || '');
   const [selectedKelas, setSelectedKelas] = useState('');
   const [pickedMap, setPickedMap] = useState(() => buildPickedMap(initialSelected));
+  const wasOpenRef = useRef(false);
 
-  // Segerak semula pilihan & tapisan setiap kali modal dibuka supaya tiada data lama (stale state)
+  // Segerak semula pilihan & tapisan hanya apabila modal baru dibuka (elak reset semasa pengguna sedang memilih)
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
     setPickedMap(buildPickedMap(initialSelected));
     setSearch('');
     setSelectedKelas('');
@@ -80,6 +85,7 @@ export default function StudentPickerModal({
     nama: s.Nama,
     kelas: s.Kelas,
     unit:
+      filterMode === 'unit' &&
       selectedUnit &&
       (s.Unit_Beruniform === selectedUnit ||
         s.Kelab_Persatuan === selectedUnit ||

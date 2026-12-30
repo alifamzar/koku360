@@ -63,17 +63,29 @@ async function getLogoAsset() {
           ctx.drawImage(img, 0, 0, targetW, targetH);
           resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.92), format: 'JPEG' });
         } catch {
-          resolve({ dataUrl: rawDataUrl, format: 'PNG' });
+          resolve({ dataUrl: rawDataUrl.startsWith('data:image/') ? rawDataUrl : '', format: 'PNG' });
         }
       };
-      img.onerror = () => resolve({ dataUrl: rawDataUrl, format: 'PNG' });
+      img.onerror = () => resolve({ dataUrl: '', format: 'PNG' });
       img.src = rawDataUrl;
     });
-    cachedLogoAsset = optimized;
+    if (optimized?.dataUrl) {
+      cachedLogoAsset = optimized;
+    }
+    return optimized || { dataUrl: '', format: 'PNG' };
   } catch {
-    cachedLogoAsset = { dataUrl: '', format: 'PNG' };
+    return { dataUrl: '', format: 'PNG' };
   }
-  return cachedLogoAsset;
+}
+
+function safeParseJsonArray(raw) {
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 async function getE1BgDataUrl() {
@@ -110,7 +122,9 @@ async function drawFormalHeader(doc, title, subtitle, tetapan = {}) {
 
   if (logo?.dataUrl) {
     // Nisbah lencana SKSJ (~0.84 lebar:tinggi)
-    doc.addImage(logo.dataUrl, logo.format, 14, 10, 17, 20.5);
+    try {
+      doc.addImage(logo.dataUrl, logo.format, 14, 10, 17, 20.5);
+    } catch {}
   }
 
   // Ruang teks selamat di kanan lencana (lencana tamat di x=31mm, margin kanan 14mm)
@@ -327,16 +341,33 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}, o
     doc.rect(14.5, 14.5, pageW - 29, 268);
 
     if (logo?.dataUrl) {
-      doc.addImage(logo.dataUrl, logo.format, pageW / 2 - 16, 26, 32, 38.5);
+      try {
+        doc.addImage(logo.dataUrl, logo.format, pageW / 2 - 16, 26, 32, 38.5);
+      } catch {}
     }
 
+    const coverMaxW = pageW - 38;
     doc.setTextColor(0, 0, 0);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(14);
-    doc.text((tetapan.nama_sekolah || SCHOOL_INFO.nama).toUpperCase(), pageW / 2, 74, { align: 'center' });
+    drawFittedCenteredText(
+      doc,
+      (tetapan.nama_sekolah || SCHOOL_INFO.nama).toUpperCase(),
+      pageW / 2,
+      74,
+      14,
+      10,
+      coverMaxW
+    );
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.text((tetapan.alamat_sekolah || SCHOOL_INFO.alamat).toUpperCase(), pageW / 2, 80, { align: 'center' });
+    drawFittedCenteredText(
+      doc,
+      (tetapan.alamat_sekolah || SCHOOL_INFO.alamat).toUpperCase(),
+      pageW / 2,
+      80,
+      9.5,
+      7.5,
+      coverMaxW
+    );
 
     doc.setLineWidth(0.5);
     doc.line(35, 86, pageW - 35, 86);
@@ -346,19 +377,23 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}, o
     doc.text('KOMPILASI RANCANGAN PENGAJARAN HARIAN', pageW / 2, 98, { align: 'center' });
     doc.text('& LAPORAN AKTIVITI MINGGUAN', pageW / 2, 106, { align: 'center' });
 
-    doc.setFontSize(13);
-    doc.text(
+    drawFittedCenteredText(
+      doc,
       `UNIT: ${String(unitName).toUpperCase()}${cohortUpper ? ` (${cohortUpper})` : ''}`,
       pageW / 2,
       118,
-      { align: 'center' }
+      13,
+      9.2,
+      coverMaxW
     );
-    doc.setFontSize(10.5);
-    doc.text(
+    drawFittedCenteredText(
+      doc,
       `SESI PERSEKOLAHAN ${tetapan.sesi || SCHOOL_INFO.sesi}  ·  JUMLAH PERJUMPAAN: ${sorted.length}`,
       pageW / 2,
       126,
-      { align: 'center' }
+      10.5,
+      8.5,
+      coverMaxW
     );
 
     // Jadual Isi Kandungan
@@ -533,7 +568,12 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
     body,
   });
 
+  const pageH = doc.internal.pageSize.getHeight();
   let y = (doc.lastAutoTable?.finalY || 140) + 5;
+  if (y > pageH - 14) {
+    doc.addPage();
+    y = 16;
+  }
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.8);
   doc.setTextColor(40, 40, 40);
@@ -695,14 +735,9 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
   });
 
   // Grid Gambar (2 hingga 4 keping gambar — kekalkan nisbah aspek asal tanpa kemek!)
-  let images = [];
-  if (Array.isArray(laporan.gambarList)) {
-    images = laporan.gambarList;
-  } else {
-    try {
-      images = JSON.parse(laporan.Gambar_JSON || '[]');
-    } catch {}
-  }
+  const images = Array.isArray(laporan.gambarList)
+    ? laporan.gambarList
+    : safeParseJsonArray(laporan.Gambar_JSON);
   const resolvedImages = await resolveDriveImages(images);
   const embeddable = resolvedImages
     .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
@@ -790,7 +825,9 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
     addPageFooters(doc, `Laporan Aktiviti Kokurikulum · ${laporan.Nama_Program || 'SKSJ'}`);
 
     if (options.returnBase64) {
-      return doc.output('datauristring');
+      return doc
+        .output('datauristring')
+        .replace(/^data:application\/pdf;[^,]*base64,/, 'data:application/pdf;base64,');
     }
     const clean = sanitizeFilename(laporan.Nama_Program || 'Laporan_Aktiviti').slice(0, 45);
     await savePdfDoc(doc, `Laporan_Aktiviti_${clean}.pdf`, popup);
@@ -1097,10 +1134,7 @@ async function renderPertandinganOnCurrentPage(doc, rec, tetapan = {}) {
     tetapan
   );
 
-  let pemenang = [];
-  try {
-    pemenang = JSON.parse(rec.Pemenang_JSON || '[]');
-  } catch {}
+  const pemenang = safeParseJsonArray(rec.Pemenang_JSON).filter(Boolean);
 
   autoTable(doc, {
     ...formalTableDefaults(),
@@ -1235,14 +1269,9 @@ export async function exportPenyertaanSinglePdf(rec, tetapan = {}) {
     const unitName = rec.Unit || 'Unit Kokurikulum';
     const tarikhDisp = formatTarikhBM(rec.Tarikh) || formatTarikhDMY(rec.Tarikh) || '-';
 
-    let muridList = [];
-    if (Array.isArray(rec.senaraiMurid)) {
-      muridList = rec.senaraiMurid;
-    } else {
-      try {
-        muridList = JSON.parse(rec.Senarai_Murid_JSON || '[]');
-      } catch {}
-    }
+    const muridList = Array.isArray(rec.senaraiMurid)
+      ? rec.senaraiMurid
+      : safeParseJsonArray(rec.Senarai_Murid_JSON);
 
     const jenisLabel = rec.Jenis || (muridList.length > 1 ? 'Kumpulan' : 'Individu');
     const bilMurid = muridList.length || Number(rec.Bil_Murid || 0);
@@ -1352,10 +1381,7 @@ export async function exportPenyertaanPdf(records = [], tetapan = {}) {
 
     let totalMurid = 0;
     const body = records.map((r, idx) => {
-      let muridList = [];
-      try {
-        muridList = JSON.parse(r.Senarai_Murid_JSON || '[]');
-      } catch {}
+      const muridList = safeParseJsonArray(r.Senarai_Murid_JSON);
       totalMurid += muridList.length || Number(r.Bil_Murid || 0);
 
       const muridText =
@@ -1462,10 +1488,7 @@ async function renderAjkOnCurrentPage(doc, ajkRec, tetapan = {}) {
     tetapan
   );
 
-  let rows = [];
-  try {
-    rows = JSON.parse(ajkRec.Senarai_AJK_JSON || '[]');
-  } catch {}
+  const rows = safeParseJsonArray(ajkRec.Senarai_AJK_JSON).filter(Boolean);
 
   autoTable(doc, {
     ...formalTableDefaults(),
@@ -1537,10 +1560,8 @@ export async function exportAjkAllUnitsPdf(unitsList, ajkList = [], tetapan = {}
       const rec = ajkByUnit.get(u.nama);
       let count = 0;
       if (rec) {
-        try {
-          const parsed = JSON.parse(rec.Senarai_AJK_JSON || '[]');
-          count = parsed.filter(isAjkAppointed).length;
-        } catch {}
+        const parsed = safeParseJsonArray(rec.Senarai_AJK_JSON);
+        count = parsed.filter(isAjkAppointed).length;
       }
       return [
         idx + 1,
@@ -1721,14 +1742,9 @@ async function renderCartaOrganisasiPages(doc, ajkRec, tetapan = {}, selectedYea
   const unitName = ajkRec.Unit || 'Unit Kokurikulum';
   const kategori = ajkRec.Kategori || getUnitMeta(unitName)?.kategori || 'Kokurikulum';
 
-  let list = [];
-  if (Array.isArray(ajkRec.rows)) {
-    list = ajkRec.rows;
-  } else {
-    try {
-      list = JSON.parse(ajkRec.Senarai_AJK_JSON || '[]');
-    } catch {}
-  }
+  const list = Array.isArray(ajkRec.rows)
+    ? ajkRec.rows
+    : safeParseJsonArray(ajkRec.Senarai_AJK_JSON);
 
   const mapByKey = {};
   const mapByJawatan = {};

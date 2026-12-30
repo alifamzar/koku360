@@ -158,7 +158,11 @@ export default function KokuTahun3Page({
   const [rphPerjumpaan, setRphPerjumpaan] = useState(1);
   const [rphResetTick, setRphResetTick] = useState(0);
   const [savingRph, setSavingRph] = useState(false);
+  const [deletingRph, setDeletingRph] = useState(false);
+  const [exportingRphPdf, setExportingRphPdf] = useState(false);
   const [isRphDirty, setIsRphDirty] = useState(false);
+  const isRphDirtyRef = useRef(false);
+  const activeRphKeyRef = useRef(`${defaultUnit}__1__0`);
   const [rphFeedback, setRphFeedback] = useState({ status: 'idle' });
   const [rphForm, setRphForm] = useState({
     tarikh: new Date().toISOString().slice(0, 10),
@@ -176,6 +180,7 @@ export default function KokuTahun3Page({
   });
 
   useEffect(() => {
+    isRphDirtyRef.current = isRphDirty;
     onDirtyChange?.(activeTab === 'rph' && isRphDirty);
   }, [activeTab, isRphDirty, onDirtyChange]);
 
@@ -212,8 +217,8 @@ export default function KokuTahun3Page({
   }, [t3Db?.kehadiranSesi]);
 
   const loadUnitDetail = useCallback(
-    async (unitName, fresh = false) => {
-      if (!t3Db) return;
+    async (unitName, fresh = false, autoSelectLatest = false) => {
+      if (!t3Db) return { ok: false, error: 'Data Koku Tahun 3 belum dimuatkan.' };
       const seq = ++fetchSeqRef.current;
       const startedAt = Date.now();
       setLoadingUnit(true);
@@ -222,16 +227,24 @@ export default function KokuTahun3Page({
       try {
         const data = await fetchTahun3UnitAttendance(unitName, fresh, t3Db);
         if (fresh) await ensureMinProgressDuration(startedAt, 420);
-        if (seq !== fetchSeqRef.current) return;
+        if (seq !== fetchSeqRef.current) return { ok: false, stale: true };
         setUnitDetail(data);
-        const executed = (data?.sessions || [])
-          .map((s) => Number(s.Perjumpaan))
-          .filter((n) => n >= 1 && n <= 15)
-          .sort((a, b) => b - a);
-        setSelectedP(executed[0] || 1);
+        if (autoSelectLatest) {
+          const executed = (data?.sessions || [])
+            .map((s) => Number(s.Perjumpaan))
+            .filter((n) => n >= 1 && n <= maxP)
+            .sort((a, b) => b - a);
+          setSelectedP(Math.min(maxP, Math.max(1, executed[0] || 1)));
+        } else {
+          setSelectedP((prev) => Math.min(maxP, Math.max(1, prev)));
+        }
+        return { ok: true, data };
       } catch (err) {
-        if (seq !== fetchSeqRef.current) return;
-        setUnitError(err?.message || 'Gagal memuatkan data kehadiran Koku Tahun 3.');
+        if (seq !== fetchSeqRef.current) return { ok: false, stale: true };
+        setUnitDetail(null);
+        const msg = err?.message || 'Gagal memuatkan data kehadiran Koku Tahun 3.';
+        setUnitError(msg);
+        return { ok: false, error: msg };
       } finally {
         if (seq === fetchSeqRef.current) {
           setLoadingUnit(false);
@@ -239,38 +252,51 @@ export default function KokuTahun3Page({
         }
       }
     },
-    [t3Db]
+    [t3Db, maxP]
   );
 
   const t3Loaded = Boolean(t3Db);
   const t3SheetId = t3Db?.kehadiranMeta?.sheetId || '';
   const t3SessionCount = t3Db?.kehadiranSesi?.length || 0;
   const t3MuridCount = t3Db?.murid?.length || 0;
+  const prevSelectedUnitRef = useRef(selectedUnit);
 
   useEffect(() => {
     if (!t3Loaded) return;
-    setQuery('');
-    loadUnitDetail(selectedUnit, false);
+    const unitChanged = prevSelectedUnitRef.current !== selectedUnit;
+    prevSelectedUnitRef.current = selectedUnit;
+    if (unitChanged) {
+      setQuery('');
+      setUnitDetail(null);
+    }
+    loadUnitDetail(selectedUnit, false, unitChanged || !unitDetail);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUnit, t3Loaded, t3SheetId, t3SessionCount, t3MuridCount]);
 
   useEffect(() => {
     if (sidebarRefreshSeq === prevSidebarRefreshSeqRef.current) return;
     prevSidebarRefreshSeqRef.current = sidebarRefreshSeq;
-    if (t3Loaded && activeTab === 'kehadiran') {
-      loadUnitDetail(selectedUnit, true);
+    if (t3Loaded) {
+      loadUnitDetail(selectedUnit, true, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarRefreshSeq]);
 
   const handleManualRefresh = async () => {
     const startedAt = Date.now();
+    const targetUnit = selectedUnit;
     setRefreshingAll(true);
     try {
-      await loadUnitDetail(selectedUnit, true);
-      if (onReloadTahun3) await onReloadTahun3(true);
+      const detailRes = await loadUnitDetail(targetUnit, true, false);
+      const reloadRes = onReloadTahun3 ? await onReloadTahun3(true) : true;
       await ensureMinProgressDuration(startedAt, 450);
-      showToast?.(`Data Koku Tahun 3 (${selectedUnit}) telah dikemas kini.`, 'success');
+      if (detailRes?.stale) return;
+      if (!detailRes?.ok) {
+        showToast?.(detailRes?.error || 'Gagal mengemas kini data Koku Tahun 3.', 'error');
+        return;
+      }
+      if (onReloadTahun3 && !reloadRes) return;
+      showToast?.(`Data Koku Tahun 3 (${targetUnit}) telah dikemas kini.`, 'success');
     } catch (err) {
       showToast?.(err?.message || 'Gagal mengemas kini data Koku Tahun 3.', 'error');
     } finally {
@@ -278,21 +304,23 @@ export default function KokuTahun3Page({
     }
   };
 
+  const activeUnitDetail = unitDetail && unitDetail.unit === selectedUnit ? unitDetail : null;
   const kehadiranMeta = t3Db?.kehadiranMeta || {};
   const isExternalConnected = Boolean(
-    kehadiranMeta.connected || unitDetail?.source === 'external_sheet'
+    kehadiranMeta.connected || activeUnitDetail?.source === 'external_sheet'
   );
   const sheetDirectUrl =
-    unitDetail?.sheetUrl ||
+    activeUnitDetail?.sheetUrl ||
     kehadiranMeta.unitLinks?.[selectedUnit]?.url ||
     kehadiranMeta.sheetUrl ||
     tetapan.kehadiran_t3_sheet_url ||
     '';
 
   const sessions = useMemo(() => {
-    const list = unitDetail?.sessions || (t3Db?.kehadiranSesi || []).filter((s) => s.Unit === selectedUnit);
+    const list =
+      activeUnitDetail?.sessions || (t3Db?.kehadiranSesi || []).filter((s) => s.Unit === selectedUnit);
     return [...list].sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
-  }, [unitDetail, t3Db?.kehadiranSesi, selectedUnit]);
+  }, [activeUnitDetail, t3Db?.kehadiranSesi, selectedUnit]);
 
   const sessionMap = useMemo(() => {
     const map = {};
@@ -310,12 +338,12 @@ export default function KokuTahun3Page({
           m.Kelab_Persatuan === selectedUnit ||
           m.Sukan_Permainan === selectedUnit
       )
-      .sort((a, b) => `${a.Kelas} ${a.Nama}`.localeCompare(`${b.Kelas} ${b.Nama}`));
+      .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [t3Db?.murid, selectedUnit]);
 
   const matrix = useMemo(() => {
-    if (unitDetail?.matrix && unitDetail.matrix.length > 0) {
-      return unitDetail.matrix;
+    if (activeUnitDetail?.matrix && activeUnitDetail.matrix.length > 0) {
+      return activeUnitDetail.matrix;
     }
     return unitStudentsFallback.map((m) => ({
       Key_ID: `${m.ID_Murid}__T3_${selectedUnit}`,
@@ -330,16 +358,18 @@ export default function KokuTahun3Page({
       Jumlah_Sesi: 0,
       Peratus: 0,
     }));
-  }, [unitDetail, unitStudentsFallback, selectedUnit, unitMeta.kategori]);
+  }, [activeUnitDetail, unitStudentsFallback, selectedUnit, unitMeta.kategori]);
 
-  const teachers = unitDetail?.teachers || [];
+  const teachers = activeUnitDetail?.teachers || [];
   const activeSession = sessionMap[selectedP] || null;
   const activeTakwim = unitTakwimRows[selectedP] || null;
 
   const filteredMatrix = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return matrix;
-    return matrix.filter((r) => `${r.Nama} ${r.Kelas} ${r.ID_Murid}`.toLowerCase().includes(q));
+    return matrix.filter((r) =>
+      `${r.Nama || ''} ${r.Kelas || ''} ${r.ID_Murid || ''}`.toLowerCase().includes(q)
+    );
   }, [matrix, query]);
 
   // --- RPH Computed Data ---
@@ -365,6 +395,11 @@ export default function KokuTahun3Page({
   const linkedRphTakwim = unitTakwimRows[rphPerjumpaan] || null;
 
   useEffect(() => {
+    const nextKey = `${selectedUnit}__${rphPerjumpaan}__${rphResetTick}`;
+    const keyChanged = activeRphKeyRef.current !== nextKey;
+    if (!keyChanged && isRphDirtyRef.current) return;
+    activeRphKeyRef.current = nextKey;
+
     const attendanceAhli = linkedRphAttendance
       ? `${linkedRphAttendance.Hadir_Murid}/${linkedRphAttendance.Jumlah_Murid}`
       : '';
@@ -414,15 +449,16 @@ export default function KokuTahun3Page({
         disahkanOleh: defaultPkKoku,
       });
     }
-  }, [selectedUnit, rphPerjumpaan, rphResetTick, existingRph, linkedRphAttendance, linkedRphTakwim, defaultPkKoku]);
+  }, [selectedUnit, rphPerjumpaan, rphResetTick, existingRph, linkedRphAttendance, linkedRphTakwim, defaultPkKoku, unitRphs]);
 
   useEffect(() => {
     setRphFeedback({ status: 'idle' });
+    isRphDirtyRef.current = false;
     setIsRphDirty(false);
   }, [selectedUnit, rphPerjumpaan]);
 
   const handleSwitchTab = async (nextTab) => {
-    if (nextTab === activeTab) return;
+    if (nextTab === activeTab || savingRph || deletingRph) return;
     if (activeTab === 'rph' && isRphDirty) {
       const ok = await confirm({
         title: 'Perubahan Belum Disimpan',
@@ -432,6 +468,7 @@ export default function KokuTahun3Page({
         variant: 'warning',
       });
       if (!ok) return;
+      isRphDirtyRef.current = false;
       setIsRphDirty(false);
       setRphFeedback({ status: 'idle' });
       setRphResetTick((n) => n + 1);
@@ -440,7 +477,7 @@ export default function KokuTahun3Page({
   };
 
   const handleSelectUnit = async (nextUnit) => {
-    if (nextUnit === selectedUnit) return;
+    if (nextUnit === selectedUnit || savingRph || deletingRph) return;
     if (activeTab === 'rph' && isRphDirty) {
       const ok = await confirm({
         title: 'Perubahan Belum Disimpan',
@@ -450,19 +487,43 @@ export default function KokuTahun3Page({
         variant: 'warning',
       });
       if (!ok) return;
+      isRphDirtyRef.current = false;
       setIsRphDirty(false);
     }
     setSelectedUnit(nextUnit);
   };
 
+  const handleSelectRphPerjumpaan = async (nextP, scrollTop = false) => {
+    const pNum = Number(nextP);
+    if (pNum === Number(rphPerjumpaan) || savingRph || deletingRph) {
+      if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (isRphDirty) {
+      const ok = await confirm({
+        title: 'Perubahan Belum Disimpan',
+        message: 'Anda mempunyai borang RPH Tahun 3 yang belum disimpan. Tukar perjumpaan tanpa menyimpan?',
+        confirmLabel: 'Tukar Tanpa Simpan',
+        cancelLabel: 'Kembali ke Borang',
+        variant: 'warning',
+      });
+      if (!ok) return;
+      isRphDirtyRef.current = false;
+      setIsRphDirty(false);
+    }
+    setRphPerjumpaan(pNum);
+    if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const setRphField = (k, v) => {
     setRphForm((prev) => ({ ...prev, [k]: v }));
+    isRphDirtyRef.current = true;
     setIsRphDirty(true);
     setRphFeedback((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
   };
 
   const handleUnitExport = async (type) => {
-    if (exportingType || matrix.length === 0) return;
+    if (exportingType || loadingUnit || refreshingAll || loadingT3 || matrix.length === 0) return;
     setExportingType(type);
     try {
       if (type === 'pdf') {
@@ -483,26 +544,29 @@ export default function KokuTahun3Page({
 
   const handleSaveRph = async (e) => {
     e.preventDefault();
-    if (savingRph) return;
+    if (savingRph || deletingRph || t3Db?.gasUpgradeRequired) return;
 
     if (
-      !rphForm.tempat.trim() ||
-      !rphForm.kehadiranAhli.trim() ||
-      !rphForm.kehadiranGuru.trim() ||
-      !rphForm.tajuk.trim() ||
-      !rphForm.objektif.trim() ||
-      !rphForm.aktiviti.trim() ||
-      !rphForm.refleksi.trim() ||
-      !rphForm.disediakanOleh.trim()
+      !String(rphForm.tarikh || '').trim() ||
+      !String(rphForm.tempat || '').trim() ||
+      !String(rphForm.kehadiranAhli || '').trim() ||
+      !String(rphForm.kehadiranGuru || '').trim() ||
+      !String(rphForm.tajuk || '').trim() ||
+      !String(rphForm.objektif || '').trim() ||
+      !String(rphForm.aktiviti || '').trim() ||
+      !String(rphForm.refleksi || '').trim() ||
+      !String(rphForm.disediakanOleh || '').trim()
     ) {
       const msg =
-        'Sila lengkapkan semua medan wajib (Tempat, Kehadiran, Tajuk, Objektif, Aktiviti, Refleksi dan Disediakan Oleh) sebelum menyimpan.';
+        'Sila lengkapkan semua medan wajib (Tarikh, Tempat, Kehadiran, Tajuk, Objektif, Aktiviti, Refleksi dan Disediakan Oleh) sebelum menyimpan.';
       setRphFeedback({ status: 'error', message: msg });
       showToast(msg, 'error');
       return;
     }
 
     const startedAt = Date.now();
+    const targetUnit = selectedUnit;
+    const targetP = Number(rphPerjumpaan);
     setSavingRph(true);
     setRphFeedback({ status: 'saving' });
 
@@ -510,22 +574,22 @@ export default function KokuTahun3Page({
       const res = await onSaveAction('saveRphTahun3', {
         data: {
           rphId: existingRph?.RPH_ID,
-          unit: selectedUnit,
+          unit: targetUnit,
           kategori: unitMeta.kategori,
-          perjumpaan: Number(rphPerjumpaan),
+          perjumpaan: targetP,
           tarikh: rphForm.tarikh,
           hari: getHariFromDate(rphForm.tarikh),
-          masa: rphForm.masa.trim() || DEFAULT_MASA,
-          tempat: rphForm.tempat,
-          kehadiranAhli: rphForm.kehadiranAhli,
-          kehadiranGuru: rphForm.kehadiranGuru,
-          tajuk: rphForm.tajuk.trim(),
-          objektif: rphForm.objektif.trim(),
-          aktiviti: rphForm.aktiviti.trim(),
+          masa: String(rphForm.masa || '').trim() || DEFAULT_MASA,
+          tempat: String(rphForm.tempat || '').trim(),
+          kehadiranAhli: String(rphForm.kehadiranAhli || '').trim(),
+          kehadiranGuru: String(rphForm.kehadiranGuru || '').trim(),
+          tajuk: String(rphForm.tajuk || '').trim(),
+          objektif: String(rphForm.objektif || '').trim(),
+          aktiviti: String(rphForm.aktiviti || '').trim(),
           pikebm: rphForm.pikebm,
-          refleksi: rphForm.refleksi.trim(),
-          disediakanOleh: rphForm.disediakanOleh.trim(),
-          disahkanOleh: rphForm.disahkanOleh.trim() || defaultPkKoku,
+          refleksi: String(rphForm.refleksi || '').trim(),
+          disediakanOleh: String(rphForm.disediakanOleh || '').trim(),
+          disahkanOleh: String(rphForm.disahkanOleh || '').trim() || defaultPkKoku,
         },
       });
 
@@ -536,14 +600,15 @@ export default function KokuTahun3Page({
       await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
 
+      isRphDirtyRef.current = false;
       setIsRphDirty(false);
       setRphFeedback({
         status: 'success',
-        perjumpaan: Number(rphPerjumpaan),
-        tajuk: rphForm.tajuk.trim(),
+        perjumpaan: targetP,
+        tajuk: String(rphForm.tajuk || '').trim(),
         savedAt,
       });
-      showToast(`RPH Tahun 3 (${selectedUnit} · P${rphPerjumpaan}) berjaya disimpan.`, 'success');
+      showToast(`RPH Tahun 3 (${targetUnit} · P${targetP}) berjaya disimpan.`, 'success');
     } catch (err) {
       const errMsg = err?.message || 'Gagal menyimpan RPH Tahun 3. Sila cuba semula.';
       setRphFeedback({ status: 'error', message: errMsg });
@@ -554,7 +619,7 @@ export default function KokuTahun3Page({
   };
 
   const handleDeleteRph = async () => {
-    if (!existingRph || savingRph) return;
+    if (!existingRph || savingRph || deletingRph) return;
     const ok = await confirm({
       title: 'Padam Rekod RPH Tahun 3?',
       message: `Padam RPH Tahun 3 ${selectedUnit} Perjumpaan ${rphPerjumpaan} ("${existingRph.Tajuk}")?`,
@@ -562,20 +627,23 @@ export default function KokuTahun3Page({
       variant: 'danger',
     });
     if (!ok) return;
-    setSavingRph(true);
+    setDeletingRph(true);
     try {
       await onSaveAction('deleteRphTahun3', { id: existingRph.RPH_ID });
+      isRphDirtyRef.current = false;
       setIsRphDirty(false);
       setRphFeedback({ status: 'idle' });
       showToast(`RPH Tahun 3 Perjumpaan ${rphPerjumpaan} telah dipadam.`, 'success');
     } catch (err) {
       showToast(err?.message || 'Gagal memadam RPH Tahun 3.', 'error');
     } finally {
-      setSavingRph(false);
+      setDeletingRph(false);
     }
   };
 
   const handleDownloadCurrentRphPdf = async () => {
+    if (exportingRphPdf) return;
+    setExportingRphPdf(true);
     const payload = {
       Unit: selectedUnit,
       Perjumpaan: rphPerjumpaan,
@@ -597,18 +665,24 @@ export default function KokuTahun3Page({
       await exportRphSinglePdf(payload, tetapan, T3_PDF_OPTIONS);
     } catch (err) {
       showToast(err?.message || 'Gagal menjana PDF RPH Tahun 3.', 'error');
+    } finally {
+      setExportingRphPdf(false);
     }
   };
 
   const handleDownloadRphCompilation = async () => {
+    if (exportingRphPdf) return;
     if (unitRphs.length === 0) {
       showToast(`Belum ada RPH Tahun 3 disimpan bagi unit ${selectedUnit}.`, 'error');
       return;
     }
+    setExportingRphPdf(true);
     try {
       await exportRphCompilationPdf(selectedUnit, unitRphs, tetapan, T3_PDF_OPTIONS);
     } catch (err) {
       showToast(err?.message || 'Gagal menjana kompilasi PDF RPH Tahun 3.', 'error');
+    } finally {
+      setExportingRphPdf(false);
     }
   };
 
@@ -636,6 +710,32 @@ export default function KokuTahun3Page({
           <p className="text-sm font-medium">Memuatkan rekod Koku Tahun 3...</p>
         </div>
       </>
+    );
+  }
+
+  if (!t3Db) {
+    return (
+      <div className="py-20 max-w-md mx-auto text-center space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-[#a91d26] flex items-center justify-center mx-auto">
+          <AlertCircle className="w-6 h-6" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="font-display font-bold text-base text-slate-950">
+            Gagal Memuatkan Data Koku Tahun 3
+          </h2>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Sambungan ke pelayan Google Apps Script terganggu. Sila cuba muat semula untuk mengelakkan kehilangan rekod.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onReloadTahun3?.(true)}
+          className="k-btn-primary text-xs py-2.5 px-4"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Cuba Muat Semula</span>
+        </button>
+      </div>
     );
   }
 
@@ -968,7 +1068,7 @@ export default function KokuTahun3Page({
               {Array.from({ length: maxP }, (_, idx) => {
                 const p = idx + 1;
                 const rec = sessionMap[p];
-                const tkDate = unitDetail?.dates?.[idx] || unitTakwimRows[p]?.tarikh || rec?.Tarikh || '';
+                const tkDate = activeUnitDetail?.dates?.[idx] || unitTakwimRows[p]?.tarikh || rec?.Tarikh || '';
                 const isSelected = selectedP === p;
                 return (
                   <button
@@ -1279,7 +1379,9 @@ export default function KokuTahun3Page({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={matrix.length === 0 || Boolean(exportingType)}
+                  disabled={
+                    matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll || loadingT3
+                  }
                   onClick={() => handleUnitExport('pdf')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
@@ -1292,7 +1394,9 @@ export default function KokuTahun3Page({
                 </button>
                 <button
                   type="button"
-                  disabled={matrix.length === 0 || Boolean(exportingType)}
+                  disabled={
+                    matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll || loadingT3
+                  }
                   onClick={() => handleUnitExport('excel')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
@@ -1357,7 +1461,8 @@ export default function KokuTahun3Page({
                   <button
                     key={num}
                     type="button"
-                    onClick={() => setRphPerjumpaan(num)}
+                    disabled={savingRph || deletingRph}
+                    onClick={() => handleSelectRphPerjumpaan(num)}
                     className={`py-2 px-1 rounded-xl text-xs font-semibold transition cursor-pointer border tabular-nums flex flex-col items-center justify-center ${
                       active
                         ? 'bg-[#a91d26] text-white border-[#a91d26] shadow-xs'
@@ -1398,9 +1503,14 @@ export default function KokuTahun3Page({
               </div>
 
               {existingRph && (
-                <button type="button" onClick={handleDeleteRph} disabled={savingRph} className="k-btn-danger">
+                <button
+                  type="button"
+                  onClick={handleDeleteRph}
+                  disabled={savingRph || deletingRph}
+                  className="k-btn-danger"
+                >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Padam RPH</span>
+                  <span>{deletingRph ? 'Memadam...' : 'Padam RPH'}</span>
                 </button>
               )}
             </div>
@@ -1645,24 +1755,26 @@ export default function KokuTahun3Page({
                         <td className="py-3 px-5 text-right whitespace-nowrap space-x-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              setRphPerjumpaan(Number(r.Perjumpaan));
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className="px-2 py-1.5 rounded-lg text-xs font-semibold text-[#a91d26] hover:bg-[#fdf2f3] transition cursor-pointer"
+                            disabled={savingRph || deletingRph}
+                            onClick={() => handleSelectRphPerjumpaan(Number(r.Perjumpaan), true)}
+                            className="px-2 py-1.5 rounded-lg text-xs font-semibold text-[#a91d26] hover:bg-[#fdf2f3] transition cursor-pointer disabled:opacity-50"
                           >
                             Edit
                           </button>
                           <button
                             type="button"
+                            disabled={exportingRphPdf}
                             onClick={async () => {
+                              setExportingRphPdf(true);
                               try {
                                 await exportRphSinglePdf(r, tetapan, T3_PDF_OPTIONS);
                               } catch (err) {
                                 showToast(err?.message || 'Gagal menjana PDF RPH Tahun 3.', 'error');
+                              } finally {
+                                setExportingRphPdf(false);
                               }
                             }}
-                            className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer"
+                            className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition cursor-pointer disabled:opacity-50"
                           >
                             PDF
                           </button>
@@ -1687,14 +1799,16 @@ export default function KokuTahun3Page({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                disabled={exportingRphPdf}
                 onClick={handleDownloadCurrentRphPdf}
                 className="k-btn-secondary text-xs py-2 px-3.5"
               >
                 <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-                <span>PDF Perjumpaan {rphPerjumpaan}</span>
+                <span>{exportingRphPdf ? 'Menjana PDF...' : `PDF Perjumpaan ${rphPerjumpaan}`}</span>
               </button>
               <button
                 type="button"
+                disabled={exportingRphPdf || unitRphs.length === 0}
                 onClick={handleDownloadRphCompilation}
                 className="k-btn-primary text-xs py-2 px-3.5"
               >

@@ -145,7 +145,7 @@ export default function KehadiranPage({
   }, [db.kehadiranSesi]);
 
   const loadUnitDetail = useCallback(
-    async (unitName, fresh = false) => {
+    async (unitName, fresh = false, autoSelectLatest = false) => {
       const seq = ++fetchSeqRef.current;
       const startedAt = Date.now();
       setLoadingUnit(true);
@@ -154,16 +154,24 @@ export default function KehadiranPage({
       try {
         const data = await fetchUnitAttendance(unitName, fresh, db);
         if (fresh) await ensureMinProgressDuration(startedAt, 420);
-        if (seq !== fetchSeqRef.current) return; // Abaikan respons lama jika guru cepat tukar unit lain
+        if (seq !== fetchSeqRef.current) return { ok: false, stale: true };
         setUnitDetail(data);
-        const executed = (data?.sessions || [])
-          .map((s) => Number(s.Perjumpaan))
-          .filter((n) => n >= 1 && n <= 15)
-          .sort((a, b) => b - a);
-        setSelectedP(executed[0] || 1);
+        if (autoSelectLatest) {
+          const executed = (data?.sessions || [])
+            .map((s) => Number(s.Perjumpaan))
+            .filter((n) => n >= 1 && n <= maxP)
+            .sort((a, b) => b - a);
+          setSelectedP(Math.min(maxP, Math.max(1, executed[0] || 1)));
+        } else {
+          setSelectedP((prev) => Math.min(maxP, Math.max(1, prev)));
+        }
+        return { ok: true, data };
       } catch (err) {
-        if (seq !== fetchSeqRef.current) return;
-        setUnitError(err?.message || 'Gagal memuatkan data kehadiran unit.');
+        if (seq !== fetchSeqRef.current) return { ok: false, stale: true };
+        setUnitDetail(null);
+        const msg = err?.message || 'Gagal memuatkan data kehadiran unit.';
+        setUnitError(msg);
+        return { ok: false, error: msg };
       } finally {
         if (seq === fetchSeqRef.current) {
           setLoadingUnit(false);
@@ -171,32 +179,40 @@ export default function KehadiranPage({
         }
       }
     },
-    [db]
+    [db, maxP]
   );
 
   useEffect(() => {
     setPageIdx(1);
     setQuery('');
+    setUnitDetail(null);
     setTakwimCat(unitMeta.kategori);
-    loadUnitDetail(selectedUnit, false);
+    loadUnitDetail(selectedUnit, false, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUnit]);
 
   useEffect(() => {
     if (sidebarRefreshSeq === prevSidebarRefreshSeqRef.current) return;
     prevSidebarRefreshSeqRef.current = sidebarRefreshSeq;
-    loadUnitDetail(selectedUnit, true);
+    loadUnitDetail(selectedUnit, true, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarRefreshSeq]);
 
   const handleManualRefresh = async () => {
     const startedAt = Date.now();
+    const targetUnit = selectedUnit;
     setRefreshingAll(true);
     try {
-      await loadUnitDetail(selectedUnit, true);
-      if (onReload) await onReload(true);
+      const detailRes = await loadUnitDetail(targetUnit, true, false);
+      const reloadRes = onReload ? await onReload(true) : true;
       await ensureMinProgressDuration(startedAt, 450);
-      showToast?.(`Data kehadiran ${selectedUnit} telah dikemas kini.`, 'success');
+      if (detailRes?.stale) return;
+      if (!detailRes?.ok) {
+        showToast?.(detailRes?.error || 'Gagal mengemas kini data kehadiran.', 'error');
+        return;
+      }
+      if (onReload && !reloadRes) return;
+      showToast?.(`Data kehadiran ${targetUnit} telah dikemas kini.`, 'success');
     } catch (err) {
       showToast?.(err?.message || 'Gagal mengemas kini data kehadiran.', 'error');
     } finally {
@@ -205,7 +221,7 @@ export default function KehadiranPage({
   };
 
   const handleUnitExport = async (type) => {
-    if (exportingType || matrix.length === 0) return;
+    if (exportingType || loadingUnit || refreshingAll || matrix.length === 0) return;
     setExportingType(type);
     try {
       if (type === 'pdf') {
@@ -221,21 +237,23 @@ export default function KehadiranPage({
     }
   };
 
+  const activeUnitDetail = unitDetail && unitDetail.unit === selectedUnit ? unitDetail : null;
   const kehadiranMeta = db.kehadiranMeta || {};
   const isExternalConnected = Boolean(
-    kehadiranMeta.connected || unitDetail?.source === 'external_sheet'
+    kehadiranMeta.connected || activeUnitDetail?.source === 'external_sheet'
   );
   const sheetDirectUrl =
-    unitDetail?.sheetUrl ||
+    activeUnitDetail?.sheetUrl ||
     kehadiranMeta.unitLinks?.[selectedUnit]?.url ||
     kehadiranMeta.sheetUrl ||
     db.tetapan?.kehadiran_sheet_url ||
     '';
 
   const sessions = useMemo(() => {
-    const list = unitDetail?.sessions || (db.kehadiranSesi || []).filter((s) => s.Unit === selectedUnit);
+    const list =
+      activeUnitDetail?.sessions || (db.kehadiranSesi || []).filter((s) => s.Unit === selectedUnit);
     return [...list].sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
-  }, [unitDetail, db.kehadiranSesi, selectedUnit]);
+  }, [activeUnitDetail, db.kehadiranSesi, selectedUnit]);
 
   const sessionMap = useMemo(() => {
     const map = {};
@@ -253,12 +271,12 @@ export default function KehadiranPage({
           m.Kelab_Persatuan === selectedUnit ||
           m.Sukan_Permainan === selectedUnit
       )
-      .sort((a, b) => `${a.Kelas} ${a.Nama}`.localeCompare(`${b.Kelas} ${b.Nama}`));
+      .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [db.murid, selectedUnit]);
 
   const matrix = useMemo(() => {
-    if (unitDetail?.matrix && unitDetail.matrix.length > 0) {
-      return unitDetail.matrix;
+    if (activeUnitDetail?.matrix && activeUnitDetail.matrix.length > 0) {
+      return activeUnitDetail.matrix;
     }
     return unitStudentsFallback.map((m) => ({
       Key_ID: `${m.ID_Murid}__${selectedUnit}`,
@@ -273,9 +291,9 @@ export default function KehadiranPage({
       Jumlah_Sesi: 0,
       Peratus: 0,
     }));
-  }, [unitDetail, unitStudentsFallback, selectedUnit, unitMeta.kategori]);
+  }, [activeUnitDetail, unitStudentsFallback, selectedUnit, unitMeta.kategori]);
 
-  const teachers = unitDetail?.teachers || [];
+  const teachers = activeUnitDetail?.teachers || [];
 
   const unitTakwimRows = useMemo(() => {
     const catList = db.takwim?.[unitMeta.kategori] || [];
@@ -292,7 +310,9 @@ export default function KehadiranPage({
   const filteredMatrix = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return matrix;
-    return matrix.filter((r) => `${r.Nama} ${r.Kelas} ${r.ID_Murid}`.toLowerCase().includes(q));
+    return matrix.filter((r) =>
+      `${r.Nama || ''} ${r.Kelas || ''} ${r.ID_Murid || ''}`.toLowerCase().includes(q)
+    );
   }, [matrix, query]);
 
   const totalPages = Math.max(1, Math.ceil(filteredMatrix.length / PAGE_SIZE));
@@ -625,7 +645,7 @@ export default function KehadiranPage({
               {Array.from({ length: maxP }, (_, idx) => {
                 const p = idx + 1;
                 const rec = sessionMap[p];
-                const tkDate = unitDetail?.dates?.[idx] || unitTakwimRows[p]?.tarikh || rec?.Tarikh || '';
+                const tkDate = activeUnitDetail?.dates?.[idx] || unitTakwimRows[p]?.tarikh || rec?.Tarikh || '';
                 const isSelected = selectedP === p;
                 return (
                   <button
@@ -662,8 +682,12 @@ export default function KehadiranPage({
                       Perjumpaan {activeSession.Perjumpaan}
                     </span>
                     <span className="text-xs font-semibold text-slate-800">
-                      {activeSession.Tarikh
-                        ? `${formatTarikhDMY(activeSession.Tarikh)}${activeSession.Hari ? ` (${activeSession.Hari})` : ''}`
+                      {activeSession.Tarikh || activeTakwim?.tarikh
+                        ? `${formatTarikhDMY(activeSession.Tarikh || activeTakwim?.tarikh)}${
+                            activeSession.Hari || activeTakwim?.hari
+                              ? ` (${activeSession.Hari || activeTakwim?.hari})`
+                              : ''
+                          }`
                         : 'Tarikh belum diisi dalam Takwim'}
                     </span>
                   </div>
@@ -968,7 +992,7 @@ export default function KehadiranPage({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={matrix.length === 0 || Boolean(exportingType)}
+                  disabled={matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll}
                   onClick={() => handleUnitExport('pdf')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
@@ -981,7 +1005,7 @@ export default function KehadiranPage({
                 </button>
                 <button
                   type="button"
-                  disabled={matrix.length === 0 || Boolean(exportingType)}
+                  disabled={matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll}
                   onClick={() => handleUnitExport('excel')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >

@@ -55,7 +55,7 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
         }
         return true;
       })
-      .sort((a, b) => `${a.Kelas} ${a.Nama}`.localeCompare(`${b.Kelas} ${b.Nama}`));
+      .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [students, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
 
   useEffect(() => {
@@ -107,8 +107,8 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
                   {filtered.length}
                 </span>
                 <span className="text-xs text-slate-400 tabular-nums ml-1">
-                  L: {filtered.filter((m) => m.Jantina === 'L').length} · P:{' '}
-                  {filtered.filter((m) => m.Jantina === 'P').length}
+                  L: {filtered.filter((m) => String(m.Jantina || '').toUpperCase() === 'L').length} · P:{' '}
+                  {filtered.filter((m) => String(m.Jantina || '').toUpperCase() === 'P').length}
                 </span>
               </div>
 
@@ -242,15 +242,22 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
                       <td className="py-3.5 px-3 font-medium text-slate-900">{s.Nama}</td>
                       <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">{s.Kelas}</td>
                       <td className="py-3.5 px-2 text-center">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                            s.Jantina === 'L'
-                              ? 'bg-blue-50 text-blue-700'
-                              : 'bg-[#fdf2f3] text-[#a91d26]'
-                          }`}
-                        >
-                          {s.Jantina === 'L' ? 'Lelaki' : s.Jantina === 'P' ? 'Perempuan' : s.Jantina}
-                        </span>
+                        {(() => {
+                          const j = String(s.Jantina || '').toUpperCase();
+                          return (
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                j === 'L'
+                                  ? 'bg-blue-50 text-blue-700'
+                                  : j === 'P'
+                                    ? 'bg-[#fdf2f3] text-[#a91d26]'
+                                    : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {j === 'L' ? 'Lelaki' : j === 'P' ? 'Perempuan' : s.Jantina || '—'}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-3 text-slate-700">{s.Unit_Beruniform || '—'}</td>
                       <td className="py-3.5 px-3 text-slate-700">{s.Kelab_Persatuan || '—'}</td>
