@@ -151,6 +151,7 @@ export default function KokuTahun3Page({
 
   // --- RPH state ---
   const [rphPerjumpaan, setRphPerjumpaan] = useState(1);
+  const [rphResetTick, setRphResetTick] = useState(0);
   const [savingRph, setSavingRph] = useState(false);
   const [isRphDirty, setIsRphDirty] = useState(false);
   const [rphFeedback, setRphFeedback] = useState({ status: 'idle' });
@@ -391,7 +392,7 @@ export default function KokuTahun3Page({
         disahkanOleh: defaultPkKoku,
       });
     }
-  }, [selectedUnit, rphPerjumpaan, existingRph, linkedRphAttendance, linkedRphTakwim, defaultPkKoku]);
+  }, [selectedUnit, rphPerjumpaan, rphResetTick, existingRph, linkedRphAttendance, linkedRphTakwim, defaultPkKoku]);
 
   useEffect(() => {
     setRphFeedback({ status: 'idle' });
@@ -410,6 +411,8 @@ export default function KokuTahun3Page({
       });
       if (!ok) return;
       setIsRphDirty(false);
+      setRphFeedback({ status: 'idle' });
+      setRphResetTick((n) => n + 1);
     }
     setActiveTab(nextTab);
   };
@@ -666,7 +669,11 @@ export default function KokuTahun3Page({
         <section className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-xs text-rose-950 flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 text-[#a91d26] shrink-0 mt-0.5" />
           <div className="space-y-0.5">
-            <div className="font-bold">Google Apps Script (`gas/Code.gs`) Perlu Dikemas Kini</div>
+            <div className="font-bold">
+              Google Apps Script (
+              <code className="font-mono bg-rose-100 px-1 py-0.2 rounded text-[11px]">gas/Code.gs</code>
+              ) Perlu Dikemas Kini
+            </div>
             <p className="text-rose-900/90 leading-relaxed">
               {kehadiranMeta.error ||
                 'Sila tampal kod terkini gas/Code.gs dan deploy versi baharu (Manage deployments → New version) untuk mengaktifkan Koku Tahun 3.'}
