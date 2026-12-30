@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   FileSpreadsheet,
   FolderOpen,
+  GraduationCap,
   Users,
 } from 'lucide-react';
 import { SCHOOL_INFO, UNITS } from '../data/sksjData';
@@ -41,6 +42,13 @@ export default function DashboardPage({ db, onNavigate }) {
       meta: `${totalRph} rekod`,
       icon: BookOpen,
       tile: 'bg-[#fdf2f3] text-[#a91d26]',
+    },
+    {
+      id: 'tahun3',
+      title: 'Koku Tahun 3',
+      meta: 'Kehadiran & RPH',
+      icon: GraduationCap,
+      tile: 'bg-amber-50 text-amber-700',
     },
     {
       id: 'fail',
@@ -163,6 +171,14 @@ export default function DashboardPage({ db, onNavigate }) {
           >
             <BookOpen className="w-3.5 h-3.5 text-[#a91d26]" />
             <span>Tulis RPH</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('tahun3')}
+            className="k-btn-secondary text-xs py-2 px-4"
+          >
+            <GraduationCap className="w-3.5 h-3.5 text-amber-700" />
+            <span>Koku Tahun 3</span>
           </button>
           <button
             type="button"
