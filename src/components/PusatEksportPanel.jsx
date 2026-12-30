@@ -13,7 +13,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS } from '../data/sksjData';
+import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS, UNITS_TAHUN3 } from '../data/sksjData';
 import { fetchTahun3UnitAttendance, fetchUnitAttendance } from '../services/api';
 import { prepareIframeDownloadPopup } from '../utils/downloadHelper';
 import {
@@ -83,15 +83,17 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
   const t3KehadiranSesi = t3Db?.kehadiranSesi || [];
   const t3Rphs = t3Db?.rph || [];
 
+  const t3UnitSet = useMemo(() => new Set(UNITS_TAHUN3.map((u) => u.nama)), []);
+
   const t3SummaryCounts = useMemo(() => {
-    const rphUnits = new Set(t3Rphs.map((r) => r.Unit).filter(Boolean)).size;
-    const attUnits = new Set(t3KehadiranSesi.map((s) => s.Unit).filter(Boolean)).size;
+    const rphUnits = new Set(t3Rphs.map((r) => r.Unit).filter((u) => t3UnitSet.has(u))).size;
+    const attUnits = new Set(t3KehadiranSesi.map((s) => s.Unit).filter((u) => t3UnitSet.has(u))).size;
     return { rphUnits, attUnits };
-  }, [t3Rphs, t3KehadiranSesi]);
+  }, [t3Rphs, t3KehadiranSesi, t3UnitSet]);
 
   const t3UnitDataMap = useMemo(() => {
     const map = {};
-    UNITS.forEach((u) => {
+    UNITS_TAHUN3.forEach((u) => {
       const members = t3Students
         .filter(
           (m) =>
@@ -108,6 +110,11 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     });
     return map;
   }, [t3Students, t3KehadiranSesi, t3Rphs]);
+
+  const t3VisibleUnits = useMemo(() => {
+    if (unitCatFilter === 'Semua') return UNITS_TAHUN3;
+    return UNITS_TAHUN3.filter((u) => u.kategori === unitCatFilter);
+  }, [unitCatFilter]);
 
   const summaryCounts = useMemo(() => {
     const rphUnits = new Set(allRphs.map((r) => r.Unit).filter(Boolean)).size;
@@ -284,7 +291,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     let completed = 0;
     setFullYearProgress(0);
 
-    const queue = [...UNITS];
+    const queue = [...UNITS_TAHUN3];
     const worker = async () => {
       while (queue.length > 0 && mountedRef.current) {
         const u = queue.shift();
@@ -327,11 +334,11 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     try {
       const { allSessions, allMatrixRows } = await collectFullYearTahun3AttendanceData();
       if (type === 'pdf') {
-        await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, tetapan, popup, T3_PDF_OPTIONS);
+        await exportAttendanceFullYearPdf(UNITS_TAHUN3, allSessions, allMatrixRows, tetapan, popup, T3_PDF_OPTIONS);
       } else {
         await exportAttendanceFullYearExcel(
           `Kehadiran_Penuh_Koku_T3_SKSJ_${sesi}`,
-          UNITS,
+          UNITS_TAHUN3,
           allMatrixRows,
           allSessions,
           minP,
@@ -339,7 +346,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
         );
       }
       showToast(
-        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh Tahun 3 (16 Unit) berjaya dijana.`,
+        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh Tahun 3 (${UNITS_TAHUN3.length} Unit) berjaya dijana.`,
         'success'
       );
     } catch (err) {
@@ -442,7 +449,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
               <div>
                 <div className="k-eyebrow">Admin Sahaja · Fail Gabungan Koku Tahun 3</div>
                 <h2 className="font-display font-bold text-base sm:text-lg text-slate-950 mt-0.5">
-                  Eksport Keseluruhan Koku Tahun 3 (Semua {UNITS.length} Unit)
+                  Eksport Keseluruhan Koku Tahun 3 (Semua {UNITS_TAHUN3.length} Unit · Tanpa Kelab Kerjaya)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Himpunan rekod Kehadiran, RPH &amp; Laporan Mingguan dan Senarai Murid Tahun 3 Sesi {sesi}.
@@ -458,13 +465,15 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-bold text-sm text-slate-950">Kehadiran Tahun 3 (16 Unit)</h3>
+                        <h3 className="font-bold text-sm text-slate-950">
+                          Kehadiran Tahun 3 ({UNITS_TAHUN3.length} Unit)
+                        </h3>
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
-                          {t3KehadiranSesi.length} sesi · {t3SummaryCounts.attUnits}/{UNITS.length} unit
+                          {t3KehadiranSesi.length} sesi · {t3SummaryCounts.attUnits}/{UNITS_TAHUN3.length} unit
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                        Rumusan kehadiran murid &amp; guru Koku Tahun 3 bagi kesemua 16 unit.
+                        Rumusan kehadiran murid &amp; guru Koku Tahun 3 bagi kesemua {UNITS_TAHUN3.length} unit.
                       </p>
                     </div>
                   </div>
@@ -482,7 +491,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                       )}
                       <span>
                         {busyKey === 't3-att-full-pdf'
-                          ? `Menjana PDF (${fullYearProgress}/${UNITS.length})...`
+                          ? `Menjana PDF (${fullYearProgress}/${UNITS_TAHUN3.length})...`
                           : 'PDF Penuh (T3)'}
                       </span>
                     </button>
@@ -499,7 +508,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                       )}
                       <span>
                         {busyKey === 't3-att-full-excel'
-                          ? `Menjana Excel (${fullYearProgress}/${UNITS.length})...`
+                          ? `Menjana Excel (${fullYearProgress}/${UNITS_TAHUN3.length})...`
                           : 'Excel Penuh (T3)'}
                       </span>
                     </button>
@@ -516,7 +525,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-bold text-sm text-slate-950">RPH &amp; Laporan Tahun 3</h3>
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
-                          {t3Rphs.length} RPH · {t3SummaryCounts.rphUnits}/{UNITS.length} unit
+                          {t3Rphs.length} RPH · {t3SummaryCounts.rphUnits}/{UNITS_TAHUN3.length} unit
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-1 leading-relaxed">
@@ -531,7 +540,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                       onClick={() =>
                         runExport(
                           't3-rph-all',
-                          () => exportRphAllUnitsPdf(UNITS, t3Rphs, tetapan, T3_PDF_OPTIONS),
+                          () => exportRphAllUnitsPdf(UNITS_TAHUN3, t3Rphs, tetapan, T3_PDF_OPTIONS),
                           'PDF Kompilasi RPH Tahun 3 Semua Unit berjaya dijana.'
                         )
                       }
@@ -561,7 +570,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                        Senarai penuh murid Tahun 3 ikut 16 unit, semua kelas (PDF), atau data lengkap Excel.
+                        Senarai penuh murid Tahun 3 ikut {UNITS_TAHUN3.length} unit, semua kelas (PDF), atau data lengkap Excel.
                       </p>
                     </div>
                   </div>
@@ -572,8 +581,8 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                       onClick={() =>
                         runExport(
                           't3-murid-units',
-                          () => exportStudentListAllUnitsPdf(UNITS, t3Students, tetapan, T3_PDF_OPTIONS),
-                          'PDF Senarai Ahli Tahun 3 Semua 16 Unit berjaya dijana.'
+                          () => exportStudentListAllUnitsPdf(UNITS_TAHUN3, t3Students, tetapan, T3_PDF_OPTIONS),
+                          `PDF Senarai Ahli Tahun 3 Semua ${UNITS_TAHUN3.length} Unit berjaya dijana.`
                         )
                       }
                       className="k-btn-primary text-xs py-2 px-3"
@@ -583,7 +592,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                       ) : (
                         <Download className="w-3.5 h-3.5" />
                       )}
-                      <span>PDF Ikut 16 Unit</span>
+                      <span>PDF Ikut {UNITS_TAHUN3.length} Unit</span>
                     </button>
                     <button
                       type="button"
@@ -640,19 +649,19 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
               <div className="px-5 sm:px-6 py-4 border-b border-slate-100 space-y-3">
                 <div>
                   <h2 className="font-bold text-[15px] text-slate-950">
-                    Eksport Mengikut Unit Tahun 3 ({visibleUnits.length} Unit)
+                    Eksport Mengikut Unit Tahun 3 ({t3VisibleUnits.length} Unit)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Muat turun Kehadiran, Kompilasi RPH penuh dan Senarai Ahli Tahun 3 bagi setiap unit.
+                    Muat turun Kehadiran, Kompilasi RPH penuh dan Senarai Ahli Tahun 3 bagi setiap unit (tanpa Kelab Kerjaya).
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
-                    { id: 'Semua', label: `Semua (${UNITS.length})` },
+                    { id: 'Semua', label: `Semua (${UNITS_TAHUN3.length})` },
                     ...CATEGORIES.map((c) => ({
                       id: c.id,
-                      label: `${c.label} (${UNITS.filter((u) => u.kategori === c.id).length})`,
+                      label: `${c.label} (${UNITS_TAHUN3.filter((u) => u.kategori === c.id).length})`,
                     })),
                   ].map((tab) => (
                     <button
@@ -672,7 +681,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
               </div>
 
               <div className="divide-y divide-slate-100">
-                {visibleUnits.map((u) => {
+                {t3VisibleUnits.map((u) => {
                   const info = t3UnitDataMap[u.nama] || { members: [], sessions: [], rphs: [] };
                   const attPdfKey = `t3-unit-att-${u.id}-pdf`;
                   const attXlsKey = `t3-unit-att-${u.id}-excel`;

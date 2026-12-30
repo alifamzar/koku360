@@ -1,23 +1,40 @@
 import React, { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Lock } from 'lucide-react';
-import { PORTAL_PASSCODE } from '../config/appConfig';
+import { ArrowRight, Eye, EyeOff, Loader2, Lock } from 'lucide-react';
 import { SCHOOL_INFO } from '../data/sksjData';
+import { isLiveMode, verifyPortalPasscode } from '../services/api';
 import { isEmbeddedInIframe, isWhatsAppOrInAppBrowser } from '../utils/downloadHelper';
 
 export default function AccessGate({ onUnlock }) {
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
+  const liveMode = isLiveMode();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (pin.trim() === PORTAL_PASSCODE) {
-      setError('');
-      onUnlock();
+    if (verifying) return;
+    const submitted = pin.trim();
+    if (!submitted) {
+      setError('Sila masukkan kata laluan guru.');
       return;
     }
-    setError('Kata laluan tidak tepat. Sila cuba lagi.');
-    setPin('');
+
+    setVerifying(true);
+    setError('');
+    try {
+      const check = await verifyPortalPasscode(submitted);
+      if (check && check.valid) {
+        onUnlock(submitted);
+        return;
+      }
+      setError(check?.error || 'Kata laluan tidak tepat. Sila cuba lagi.');
+      setPin('');
+    } catch (err) {
+      setError(err?.message || 'Gagal mengesahkan kata laluan dengan pelayan. Sila cuba semula.');
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (
@@ -45,7 +62,9 @@ export default function AccessGate({ onUnlock }) {
                 Koku360 SK Subang Jaya
               </h1>
               <p className="text-xs text-slate-500 mt-1">
-                Masukkan kata laluan akses guru untuk meneruskan.
+                {liveMode
+                  ? 'Masukkan kata laluan akses guru untuk meneruskan.'
+                  : 'Mod Demo tempatan aktif — masukkan sebarang kata laluan (4+ aksara) untuk mencuba.'}
               </p>
             </div>
           </div>
@@ -63,6 +82,7 @@ export default function AccessGate({ onUnlock }) {
                   type={showPin ? 'text' : 'password'}
                   inputMode="numeric"
                   autoComplete="off"
+                  disabled={verifying}
                   autoFocus={!isEmbeddedInIframe()}
                   value={pin}
                   onChange={(e) => {
@@ -84,13 +104,28 @@ export default function AccessGate({ onUnlock }) {
                 </button>
               </div>
               {error && (
-                <p className="text-xs font-medium text-[#a91d26] text-center mt-2">{error}</p>
+                <p role="alert" className="text-xs font-medium text-[#a91d26] text-center mt-2">
+                  {error}
+                </p>
               )}
             </div>
 
-            <button type="submit" className="k-btn-primary w-full min-h-[44px] py-3 text-sm">
-              <span>Masuk Portal</span>
-              <ArrowRight className="w-4 h-4" />
+            <button
+              type="submit"
+              disabled={verifying}
+              className="k-btn-primary w-full min-h-[44px] py-3 text-sm"
+            >
+              {verifying ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Mengesahkan...</span>
+                </>
+              ) : (
+                <>
+                  <span>Masuk Portal</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
             </button>
           </form>
 

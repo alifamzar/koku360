@@ -25,9 +25,9 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_GAS_URL,
-  PORTAL_PASSCODE,
   getGasUrl,
   getGbSignatureDataUrl,
+  getSessionPortalPasscode,
   setAdminUnlocked,
   setGasUrl,
   setGbSignatureDataUrl,
@@ -40,7 +40,7 @@ import {
   verifyAdminPasscode,
 } from '../services/api';
 import { readTransparentPng } from '../utils/imageCompress';
-import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS } from '../data/sksjData';
+import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS, UNITS_TAHUN3 } from '../data/sksjData';
 import {
   SaveFeedbackBanner,
   SaveSubmitButton,
@@ -172,9 +172,9 @@ export default function TetapanPage({
       kelas: '3 Cemerlang',
       tahun: '3',
       jantina: 'L',
-      unitBeruniform: UNITS.find((u) => u.kategori === 'Unit Beruniform')?.nama || '',
-      kelabPersatuan: UNITS.find((u) => u.kategori === 'Kelab & Persatuan')?.nama || '',
-      sukanPermainan: UNITS.find((u) => u.kategori === 'Sukan & Permainan')?.nama || '',
+      unitBeruniform: UNITS_TAHUN3.find((u) => u.kategori === 'Unit Beruniform')?.nama || '',
+      kelabPersatuan: UNITS_TAHUN3.find((u) => u.kategori === 'Kelab & Persatuan')?.nama || '',
+      sukanPermainan: UNITS_TAHUN3.find((u) => u.kategori === 'Sukan & Permainan')?.nama || '',
     }),
     []
   );
@@ -250,6 +250,9 @@ export default function TetapanPage({
     setStudentCohort(nextCohort);
     setSelectedTahun('Semua');
     setSelectedKelas('Semua');
+    if (nextCohort === 'tahun3' && !UNITS_TAHUN3.some((u) => u.nama === selectedUnit)) {
+      setSelectedUnit(UNITS_TAHUN3[0].nama);
+    }
     setQuery('');
     setStudentFeedback({ status: 'idle' });
     if (nextCohort === 'tahun3' && !t3Db && !loadingT3 && onReloadTahun3) {
@@ -291,7 +294,7 @@ export default function TetapanPage({
         showToast('Akses Admin berjaya dibuka.', 'success');
         return;
       }
-      setAdminError('Kata laluan Admin tidak tepat. Sila cuba lagi.');
+      setAdminError(check?.error || 'Kata laluan Admin tidak tepat. Sila cuba lagi.');
       setAdminPin('');
     } catch (err) {
       setAdminError(err?.message || 'Gagal mengesahkan kata laluan Admin.');
@@ -582,7 +585,8 @@ export default function TetapanPage({
       showToast(msg, 'error');
       return;
     }
-    if (next === PORTAL_PASSCODE) {
+    const currentPortalPin = getSessionPortalPasscode();
+    if (currentPortalPin && next === currentPortalPin) {
       const msg = 'Kata laluan Admin mestilah berbeza daripada kata laluan guru.';
       setPassFeedback({ status: 'error', message: msg });
       showToast(msg, 'error');
@@ -683,7 +687,7 @@ export default function TetapanPage({
       variant: 'warning',
     });
     if (!ok) return;
-    resetDemoDb();
+    await resetDemoDb();
     await onReload(true);
     if (onReloadTahun3) await onReloadTahun3(true);
     showToast('Data Mod Demo telah diset semula.', 'success');
@@ -998,11 +1002,13 @@ export default function TetapanPage({
                 >
                   {CATEGORIES.map((cat) => (
                     <optgroup key={cat.id} label={cat.label}>
-                      {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
-                        <option key={u.id} value={u.nama}>
-                          {u.nama}
-                        </option>
-                      ))}
+                      {(studentCohort === 'tahun3' ? UNITS_TAHUN3 : UNITS)
+                        .filter((u) => u.kategori === cat.id)
+                        .map((u) => (
+                          <option key={u.id} value={u.nama}>
+                            {u.nama}
+                          </option>
+                        ))}
                     </optgroup>
                   ))}
                 </select>
@@ -1338,7 +1344,7 @@ export default function TetapanPage({
                   <span>Pautan Google Sheets Kehadiran Koku Tahun 3 (Maks {TAHUN3_MAX_STUDENTS} Murid/Unit)</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Fail Google Sheets kehadiran berasingan khusus untuk murid Tahun 3 (16 unit sama, tarikh takwim disegerak
+                  Fail Google Sheets kehadiran berasingan khusus untuk murid Tahun 3 ({UNITS_TAHUN3.length} unit tanpa Kelab Kerjaya, tarikh takwim disegerak
                   dari Tahap 2). Data murid &amp; RPH Tahun 3 disimpan dalam tab{' '}
                   <code className="font-mono bg-slate-100 px-1 rounded">Murid_T3</code> dan{' '}
                   <code className="font-mono bg-slate-100 px-1 rounded">RPH_T3</code> pada Sheets Induk.
@@ -1406,7 +1412,7 @@ export default function TetapanPage({
 
             <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 text-xs text-slate-600 space-y-1.5 leading-relaxed">
               <div className="font-semibold text-slate-900">
-                Langkah Jana Buku Kerja Google Sheets Kehadiran Tahun 3 (16 Unit · Maks {TAHUN3_MAX_STUDENTS} Murid):
+                Langkah Jana Buku Kerja Google Sheets Kehadiran Tahun 3 ({UNITS_TAHUN3.length} Unit tanpa Kelab Kerjaya · Maks {TAHUN3_MAX_STUDENTS} Murid):
               </div>
               <ol className="list-decimal pl-4 space-y-1">
                 <li>
@@ -1425,7 +1431,7 @@ export default function TetapanPage({
                   <code className="font-mono bg-white px-1 rounded border border-slate-200">
                     setupKehadiranTahun3Workbook
                   </code>{' '}
-                  (bina 16 tab unit maks {TAHUN3_MAX_STUDENTS} murid + auto-segerak Takwim Tahap 2 + kunci sel),
+                  (bina {UNITS_TAHUN3.length} tab unit maks {TAHUN3_MAX_STUDENTS} murid + auto-segerak Takwim Tahap 2 + kunci sel),
                   kemudian jalankan{' '}
                   <code className="font-mono bg-white px-1 rounded border border-slate-200">
                     syncMuridTahun3FromMaster
@@ -1785,6 +1791,12 @@ export default function TetapanPage({
                   Boolean(selectedVal) &&
                   !alreadyInUnit &&
                   curUnitCount >= TAHUN3_MAX_STUDENTS;
+                const unitPool = modalCohort === 'tahun3' ? UNITS_TAHUN3 : UNITS;
+                const catOptions = unitPool.filter((u) => u.kategori === cfg.cat);
+                const hasLegacyUnsupportedUnit =
+                  modalCohort === 'tahun3' &&
+                  Boolean(selectedVal) &&
+                  !catOptions.some((u) => u.nama === selectedVal);
                 return (
                   <div key={cfg.key}>
                     <label className="k-label">{cfg.label}</label>
@@ -1794,7 +1806,10 @@ export default function TetapanPage({
                       className="k-input"
                     >
                       <option value="">-- Tiada --</option>
-                      {UNITS.filter((u) => u.kategori === cfg.cat).map((u) => (
+                      {hasLegacyUnsupportedUnit && (
+                        <option value={selectedVal}>{selectedVal} (Tidak ditawarkan di Tahun 3)</option>
+                      )}
+                      {catOptions.map((u) => (
                         <option key={u.id} value={u.nama}>
                           {u.nama}
                           {modalCohort === 'tahun3'
@@ -1803,6 +1818,11 @@ export default function TetapanPage({
                         </option>
                       ))}
                     </select>
+                    {hasLegacyUnsupportedUnit && (
+                      <p className="text-[11px] font-medium text-[#a91d26] mt-1">
+                        Kelab Kerjaya tidak ditawarkan untuk Tahun 3. Sila pilih kelab lain sebelum menyimpan.
+                      </p>
+                    )}
                     {nearLimit && (
                       <p className="text-[11px] font-medium text-amber-700 mt-1">
                         Perhatian: Unit ini sudah mencapai {curUnitCount}/{TAHUN3_MAX_STUDENTS} murid Tahun 3.

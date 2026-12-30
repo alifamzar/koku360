@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -11,6 +11,7 @@ import {
   GraduationCap,
   Info,
   LayoutDashboard,
+  Loader2,
   Lock,
   Menu,
   RefreshCw,
@@ -31,16 +32,18 @@ import {
 import { SCHOOL_INFO } from './data/sksjData';
 import { isEmbeddedInIframe, isWhatsAppOrInAppBrowser } from './utils/downloadHelper';
 import { useConfirm } from './components/ConfirmDialog';
+import ErrorBoundary from './components/ErrorBoundary';
 import AccessGate from './components/AccessGate';
-import DashboardPage from './pages/DashboardPage';
-import KehadiranPage from './pages/KehadiranPage';
-import RphPage from './pages/RphPage';
-import KokuTahun3Page from './pages/KokuTahun3Page';
-import FailDigitalPage from './pages/FailDigitalPage';
-import BorangDigitalPage from './pages/BorangDigitalPage';
-import SenaraiMuridPage from './pages/SenaraiMuridPage';
-import StatusUnitPage from './pages/StatusUnitPage';
-import TetapanPage from './pages/TetapanPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const KehadiranPage = lazy(() => import('./pages/KehadiranPage'));
+const RphPage = lazy(() => import('./pages/RphPage'));
+const KokuTahun3Page = lazy(() => import('./pages/KokuTahun3Page'));
+const FailDigitalPage = lazy(() => import('./pages/FailDigitalPage'));
+const BorangDigitalPage = lazy(() => import('./pages/BorangDigitalPage'));
+const SenaraiMuridPage = lazy(() => import('./pages/SenaraiMuridPage'));
+const StatusUnitPage = lazy(() => import('./pages/StatusUnitPage'));
+const TetapanPage = lazy(() => import('./pages/TetapanPage'));
 
 const NAV_GROUPS = [
   {
@@ -84,11 +87,34 @@ const PAGE_LABELS = {
   tetapan: 'Tetapan Sistem',
 };
 
+function readPageFromHash() {
+  try {
+    const raw = String(window.location.hash || '').replace(/^#\/?/, '').trim();
+    if (raw && Object.prototype.hasOwnProperty.call(PAGE_LABELS, raw)) {
+      return raw;
+    }
+  } catch {}
+  return 'utama';
+}
+
+function writePageHash(targetPage) {
+  try {
+    const nextHash = `#${targetPage}`;
+    if (window.location.hash !== nextHash) {
+      window.history.pushState(null, '', nextHash);
+    }
+  } catch {
+    try {
+      window.location.hash = targetPage;
+    } catch {}
+  }
+}
+
 export default function App() {
   const confirm = useConfirm();
   const [unlocked, setUnlocked] = useState(() => isPortalUnlocked());
   const [adminUnlocked, setAdminUnlockedState] = useState(() => isAdminUnlocked());
-  const [page, setPage] = useState('utama');
+  const [page, setPage] = useState(() => readPageFromHash());
   const [focusedUnit, setFocusedUnit] = useState('');
   const [myUnits] = useState(() => getMyUnits());
   const [db, setDb] = useState(null);
@@ -105,6 +131,11 @@ export default function App() {
   const hasUnsavedChangesRef = useRef(false);
   const hasLoadedRef = useRef(false);
   const hasLoadedT3Ref = useRef(false);
+  const pageRef = useRef(page);
+
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
 
   const handleDirtyChange = useCallback((dirty) => {
     hasUnsavedChangesRef.current = Boolean(dirty);
@@ -143,6 +174,17 @@ export default function App() {
         return res.data;
       } catch (err) {
         const msg = err.message || 'Gagal memuatkan data portal.';
+        if (String(msg).toLowerCase().includes('kod laluan portal tidak sah')) {
+          setPortalUnlocked(false);
+          setAdminUnlocked(false);
+          setUnlocked(false);
+          setAdminUnlockedState(false);
+          hasLoadedRef.current = false;
+          hasLoadedT3Ref.current = false;
+          setDb(null);
+          setT3Db(null);
+          return null;
+        }
         if (!hasLoadedRef.current) setLoadError(msg);
         showToast(msg, 'error');
         return null;
@@ -185,8 +227,8 @@ export default function App() {
     }
   }, [unlocked, page, adminUnlocked, loadTahun3Data]);
 
-  const handleUnlock = () => {
-    setPortalUnlocked(true);
+  const handleUnlock = (passcode = '') => {
+    setPortalUnlocked(true, passcode);
     setUnlocked(true);
   };
 
@@ -198,6 +240,7 @@ export default function App() {
     setAdminUnlockedState(false);
     setMobileMenuOpen(false);
     setPage('utama');
+    writePageHash('utama');
     setFocusedUnit('');
     setDb(null);
     setT3Db(null);
@@ -216,7 +259,7 @@ export default function App() {
     setAdminUnlockedState(false);
   };
 
-  const confirmLeaveIfDirty = async () => {
+  const confirmLeaveIfDirty = useCallback(async () => {
     if (!hasUnsavedChangesRef.current) return true;
     const ok = await confirm({
       title: 'Perubahan Belum Disimpan',
@@ -227,12 +270,33 @@ export default function App() {
     });
     if (ok) hasUnsavedChangesRef.current = false;
     return ok;
-  };
+  }, [confirm]);
+
+  // Segerakkan navigasi butang Back/Forward pelayar melalui hash URL (#kehadiran, #rph, dll.)
+  useEffect(() => {
+    if (!unlocked) return;
+    const onHashChange = async () => {
+      const target = readPageFromHash();
+      if (target === pageRef.current) return;
+      if (!(await confirmLeaveIfDirty())) {
+        try {
+          window.history.replaceState(null, '', `#${pageRef.current}`);
+        } catch {}
+        return;
+      }
+      setFocusedUnit('');
+      setPage(target);
+      setMobileMenuOpen(false);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [unlocked, confirmLeaveIfDirty]);
 
   const handleOpenUnitAction = async (targetPage, unitName) => {
     if (targetPage !== page && !(await confirmLeaveIfDirty())) return;
     setFocusedUnit(unitName);
     setPage(targetPage);
+    writePageHash(targetPage);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -245,6 +309,7 @@ export default function App() {
     if (!(await confirmLeaveIfDirty())) return;
     setFocusedUnit('');
     setPage(targetPage);
+    writePageHash(targetPage);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -349,6 +414,7 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => handleNavigate(item.id)}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] transition cursor-pointer ${
                       active
@@ -467,7 +533,12 @@ export default function App() {
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi portal"
+          className="lg:hidden fixed inset-0 z-50 flex"
+        >
           <div
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
@@ -567,86 +638,102 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <>
-              {page === 'utama' && (
-                <DashboardPage
-                  db={db}
-                  onNavigate={handleNavigate}
-                />
-              )}
-              {page === 'kehadiran' && (
-                <KehadiranPage
-                  db={db}
-                  initialUnit={focusedUnit}
-                  myUnits={myUnits}
-                  isAppRefreshing={refreshing}
-                  sidebarRefreshSeq={sidebarRefreshSeq}
-                  onReload={loadData}
-                  onNavigate={handleNavigate}
-                  showToast={showToast}
-                />
-              )}
-              {page === 'rph' && (
-                <RphPage
-                  db={db}
-                  initialUnit={focusedUnit}
-                  myUnits={myUnits}
-                  onSaveAction={handleSaveAction}
-                  showToast={showToast}
-                  onDirtyChange={handleDirtyChange}
-                />
-              )}
-              {page === 'tahun3' && (
-                <KokuTahun3Page
-                  db={db}
-                  t3Db={t3Db}
-                  loadingT3={loadingT3}
-                  isAppRefreshing={refreshing}
-                  sidebarRefreshSeq={sidebarRefreshSeq}
-                  myUnits={myUnits}
-                  onReloadTahun3={loadTahun3Data}
-                  onSaveAction={handleSaveAction}
-                  onNavigate={handleNavigate}
-                  showToast={showToast}
-                  onDirtyChange={handleDirtyChange}
-                />
-              )}
-              {page === 'fail' && <FailDigitalPage />}
-              {page === 'borang' && (
-                <BorangDigitalPage
-                  db={db}
-                  myUnits={myUnits}
-                  onSaveAction={handleSaveAction}
-                  showToast={showToast}
-                  onDirtyChange={handleDirtyChange}
-                />
-              )}
-              {page === 'murid' && (
-                <SenaraiMuridPage
-                  db={db}
-                  initialUnit={focusedUnit}
-                  showToast={showToast}
-                />
-              )}
-              {page === 'status' && (
-                <StatusUnitPage db={db} onOpenUnitAction={handleOpenUnitAction} />
-              )}
-              {page === 'tetapan' && (
-                <TetapanPage
-                  db={db}
-                  t3Db={t3Db}
-                  loadingT3={loadingT3}
-                  mode={mode}
-                  adminUnlocked={adminUnlocked}
-                  onAdminUnlock={handleAdminUnlock}
-                  onAdminLock={handleAdminLock}
-                  onReload={loadData}
-                  onReloadTahun3={loadTahun3Data}
-                  onSaveAction={handleSaveAction}
-                  showToast={showToast}
-                />
-              )}
-            </>
+            <ErrorBoundary
+              resetKey={page}
+              title={`Gangguan Paparan · ${PAGE_LABELS[page] || 'Halaman'}`}
+              resetLabel="Cuba Muat Semula Halaman"
+              onReset={() => setPage((p) => p)}
+            >
+              <Suspense
+                fallback={
+                  <div className="py-24 flex flex-col items-center justify-center gap-2.5 text-slate-500">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#a91d26]" />
+                    <span className="text-xs font-medium">
+                      Memuatkan {PAGE_LABELS[page] || 'halaman'}...
+                    </span>
+                  </div>
+                }
+              >
+                {page === 'utama' && (
+                  <DashboardPage
+                    db={db}
+                    onNavigate={handleNavigate}
+                  />
+                )}
+                {page === 'kehadiran' && (
+                  <KehadiranPage
+                    db={db}
+                    initialUnit={focusedUnit}
+                    myUnits={myUnits}
+                    isAppRefreshing={refreshing}
+                    sidebarRefreshSeq={sidebarRefreshSeq}
+                    onReload={loadData}
+                    onNavigate={handleNavigate}
+                    showToast={showToast}
+                  />
+                )}
+                {page === 'rph' && (
+                  <RphPage
+                    db={db}
+                    initialUnit={focusedUnit}
+                    myUnits={myUnits}
+                    onSaveAction={handleSaveAction}
+                    showToast={showToast}
+                    onDirtyChange={handleDirtyChange}
+                  />
+                )}
+                {page === 'tahun3' && (
+                  <KokuTahun3Page
+                    db={db}
+                    t3Db={t3Db}
+                    loadingT3={loadingT3}
+                    isAppRefreshing={refreshing}
+                    sidebarRefreshSeq={sidebarRefreshSeq}
+                    myUnits={myUnits}
+                    onReloadTahun3={loadTahun3Data}
+                    onSaveAction={handleSaveAction}
+                    onNavigate={handleNavigate}
+                    showToast={showToast}
+                    onDirtyChange={handleDirtyChange}
+                  />
+                )}
+                {page === 'fail' && <FailDigitalPage />}
+                {page === 'borang' && (
+                  <BorangDigitalPage
+                    db={db}
+                    myUnits={myUnits}
+                    onSaveAction={handleSaveAction}
+                    showToast={showToast}
+                    onDirtyChange={handleDirtyChange}
+                  />
+                )}
+                {page === 'murid' && (
+                  <SenaraiMuridPage
+                    db={db}
+                    initialUnit={focusedUnit}
+                    showToast={showToast}
+                  />
+                )}
+                {page === 'status' && (
+                  <StatusUnitPage db={db} onOpenUnitAction={handleOpenUnitAction} />
+                )}
+                {page === 'tetapan' && (
+                  <TetapanPage
+                    db={db}
+                    t3Db={t3Db}
+                    loadingT3={loadingT3}
+                    mode={mode}
+                    adminUnlocked={adminUnlocked}
+                    onAdminUnlock={handleAdminUnlock}
+                    onAdminLock={handleAdminLock}
+                    onReload={loadData}
+                    onReloadTahun3={loadTahun3Data}
+                    onSaveAction={handleSaveAction}
+                    showToast={showToast}
+                  />
+                )}
+              </Suspense>
+            </ErrorBoundary>
           )}
         </main>
 
@@ -672,6 +759,7 @@ export default function App() {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => handleNavigate(item.id)}
               className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[10.5px] font-semibold transition cursor-pointer ${
                 active ? 'text-[#a91d26] bg-[#fdf2f3]' : 'text-slate-500'

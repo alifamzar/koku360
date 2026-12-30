@@ -14,6 +14,7 @@ import {
   UNITS,
   formatTarikhDMY,
   getHariFromDate,
+  getTodayLocalIso,
   getUnitMeta,
 } from '../data/sksjData';
 import { exportRphCompilationPdf, exportRphSinglePdf } from '../utils/pdfEngine';
@@ -63,7 +64,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
   const defaultPkKoku = tetapan.pk_koku || SCHOOL_INFO.pkKoku;
 
   const [form, setForm] = useState({
-    tarikh: new Date().toISOString().slice(0, 10),
+    tarikh: getTodayLocalIso(),
     masa: DEFAULT_MASA,
     tempat: '',
     kehadiranAhli: '',
@@ -131,7 +132,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
         (Number.isNaN(rphTime) || attTime > rphTime);
 
       setForm({
-        tarikh: existingRph.Tarikh || linkedAttendance?.Tarikh || new Date().toISOString().slice(0, 10),
+        tarikh: existingRph.Tarikh || linkedAttendance?.Tarikh || getTodayLocalIso(),
         masa: normalizeMasa(existingRph.Masa || linkedAttendance?.Masa),
         tempat: existingRph.Tempat || linkedAttendance?.Tempat || '',
         kehadiranAhli: attendanceIsNewer
@@ -150,7 +151,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
       });
     } else {
       setForm({
-        tarikh: linkedAttendance?.Tarikh || new Date().toISOString().slice(0, 10),
+        tarikh: linkedAttendance?.Tarikh || getTodayLocalIso(),
         masa: normalizeMasa(linkedAttendance?.Masa),
         tempat: linkedAttendance?.Tempat || '',
         kehadiranAhli: attendanceAhli,

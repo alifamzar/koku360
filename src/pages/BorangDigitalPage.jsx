@@ -27,6 +27,7 @@ import {
   PERINGKAT_PAJSK_LIST,
   UNITS,
   formatTarikhDMY,
+  getTodayLocalIso,
   getUnitMeta,
 } from '../data/sksjData';
 import StudentPickerModal from '../components/StudentPickerModal';
@@ -280,7 +281,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
     id: '',
     unit: defaultUnit,
     namaProgram: '',
-    tarikh: new Date().toISOString().slice(0, 10),
+    tarikh: getTodayLocalIso(),
     masa: '8.00 Pagi - 12.30 Tengah Hari',
     tempat: 'SK Subang Jaya',
     anjuran: 'Unit Kokurikulum SK Subang Jaya',
@@ -297,10 +298,36 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
   };
 
   const [form, setForm] = useState(emptyForm);
+  const [resolvedThumbMap, setResolvedThumbMap] = useState({});
   const [saving, setSaving] = useState(false);
   const [exportingOprId, setExportingOprId] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState({ status: 'idle' });
+
+  useEffect(() => {
+    const remoteUrls = (form.gambarList || []).filter(
+      (src) => typeof src === 'string' && !src.startsWith('data:image/') && !resolvedThumbMap[src]
+    );
+    if (remoteUrls.length === 0) return;
+    let cancelled = false;
+    resolveDriveImages(remoteUrls)
+      .then((resolved) => {
+        if (cancelled || !Array.isArray(resolved) || resolved.length === 0) return;
+        setResolvedThumbMap((prev) => {
+          const next = { ...prev };
+          remoteUrls.forEach((u, i) => {
+            if (resolved[i] && resolved[i].startsWith('data:image/')) {
+              next[u] = resolved[i];
+            }
+          });
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [form.gambarList, resolvedThumbMap]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -744,7 +771,7 @@ function LaporanAktivitiPanel({ db, tetapan, defaultUnit, onSaveAction, showToas
                     className="relative rounded-lg overflow-hidden border border-zinc-200 bg-white aspect-4/3"
                   >
                     <img
-                      src={getDriveImagePreviewUrl(src)}
+                      src={resolvedThumbMap[src] || getDriveImagePreviewUrl(src)}
                       alt={`Gambar ${idx + 1}`}
                       className="w-full h-full object-cover"
                     />
@@ -908,7 +935,7 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
 
   const [editId, setEditId] = useState('');
   const [namaPertandingan, setNamaPertandingan] = useState('');
-  const [tarikh, setTarikh] = useState(new Date().toISOString().slice(0, 10));
+  const [tarikh, setTarikh] = useState(() => getTodayLocalIso());
   const [anjuran, setAnjuran] = useState('Unit Kokurikulum SK Subang Jaya');
   const [unit, setUnit] = useState(defaultUnit);
   const [ringkasan, setRingkasan] = useState('');
@@ -954,7 +981,7 @@ function PertandinganESijilPanel({ db, tetapan, defaultUnit, onSaveAction, showT
   const resetForm = (clearFeedback = true) => {
     setEditId('');
     setNamaPertandingan('');
-    setTarikh(new Date().toISOString().slice(0, 10));
+    setTarikh(getTodayLocalIso());
     setAnjuran('Unit Kokurikulum SK Subang Jaya');
     setRingkasan('');
     setSiriAwalan(`SKSJ/KOKU/${tetapan.sesi || '2027'}`);
@@ -1553,7 +1580,7 @@ function PenyertaanPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, on
   const confirm = useConfirm();
   const emptyForm = {
     id: '',
-    tarikh: new Date().toISOString().slice(0, 10),
+    tarikh: getTodayLocalIso(),
     namaProgram: '',
     peringkat: 'Zon / Daerah',
     unit: defaultUnit,
@@ -2065,7 +2092,7 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
   const confirm = useConfirm();
   const [unit, setUnit] = useState(defaultUnit);
   const [fasa, setFasa] = useState(FASA_SWOT[0]);
-  const [tarikh, setTarikh] = useState(new Date().toISOString().slice(0, 10));
+  const [tarikh, setTarikh] = useState(() => getTodayLocalIso());
   const [kekuatan, setKekuatan] = useState('');
   const [kelemahan, setKelemahan] = useState('');
   const [peluang, setPeluang] = useState('');
@@ -2096,7 +2123,7 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
     activeKeyRef.current = nextKey;
 
     if (existingSwot) {
-      setTarikh(existingSwot.Tarikh || new Date().toISOString().slice(0, 10));
+      setTarikh(existingSwot.Tarikh || getTodayLocalIso());
       setKekuatan(existingSwot.Kekuatan || '');
       setKelemahan(existingSwot.Kelemahan || '');
       setPeluang(existingSwot.Peluang || '');
@@ -2105,7 +2132,7 @@ function SwotPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyC
       setDisediakanOleh(existingSwot.Disediakan_Oleh || '');
     } else {
       const sameUnitSwot = (db.swot || []).find((r) => r.Unit === unit && r.Disediakan_Oleh);
-      setTarikh(new Date().toISOString().slice(0, 10));
+      setTarikh(getTodayLocalIso());
       setKekuatan('');
       setKelemahan('');
       setPeluang('');

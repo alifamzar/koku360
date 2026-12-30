@@ -3,8 +3,8 @@
  * KOKU360 · SK SUBANG JAYA — SKRIP AUTO-JANA GOOGLE SHEETS KEHADIRAN TAHUN 3
  * ============================================================================
  * Ciri-ciri Utama (Khas Kokurikulum Tahun 3):
- *   1. 1 Buku Kerja Berasingan (19 Tab): DASHBOARD, TAKWIM (3 Kategori),
- *      16 Tab Unit Kokurikulum Tahun 3, dan RINGKASAN_SESI (API Web Koku360).
+ *   1. 1 Buku Kerja Berasingan (18 Tab): DASHBOARD, TAKWIM (3 Kategori),
+ *      15 Tab Unit Kokurikulum Tahun 3 (tanpa Kelab Kerjaya), dan RINGKASAN_SESI.
  *   2. Had maksimum 50 murid setiap unit (Baris 7–56, Guru Penasihat Baris
  *      60–71) supaya lebih ringkas & selesa diskrol pada telefon bimbit.
  *   3. Auto-segerak tarikh TAKWIM daripada Google Sheets Kehadiran Tahap 2
@@ -65,13 +65,12 @@ var KOKU_UNITS = [
   { tab: 'PPIM', nama: 'Pergerakan Puteri Islam Malaysia', kategori: 'Unit Beruniform', field: 'Unit_Beruniform', color: '#3730a3', soft: '#eef2ff', takwimDateCol: 'B', takwimNoteCol: 'C' },
   { tab: 'PPT', nama: 'Pandu Puteri Tunas', kategori: 'Unit Beruniform', field: 'Unit_Beruniform', color: '#3730a3', soft: '#eef2ff', takwimDateCol: 'B', takwimNoteCol: 'C' },
 
-  // 6 Kelab & Persatuan (Royal Blue)
+  // 5 Kelab & Persatuan (Royal Blue · Tahun 3 tiada Kelab Kerjaya)
   { tab: 'BM', nama: 'Persatuan Bahasa Melayu', kategori: 'Kelab & Persatuan', field: 'Kelab_Persatuan', color: '#1d4ed8', soft: '#eff6ff', takwimDateCol: 'F', takwimNoteCol: 'G' },
   { tab: 'BI', nama: 'Persatuan Bahasa Inggeris', kategori: 'Kelab & Persatuan', field: 'Kelab_Persatuan', color: '#1d4ed8', soft: '#eff6ff', takwimDateCol: 'F', takwimNoteCol: 'G' },
   { tab: 'PAI', nama: 'Persatuan Agama Islam', kategori: 'Kelab & Persatuan', field: 'Kelab_Persatuan', color: '#1d4ed8', soft: '#eff6ff', takwimDateCol: 'F', takwimNoteCol: 'G' },
   { tab: 'STEM', nama: 'Kelab STEM', kategori: 'Kelab & Persatuan', field: 'Kelab_Persatuan', color: '#1d4ed8', soft: '#eff6ff', takwimDateCol: 'F', takwimNoteCol: 'G' },
   { tab: 'KPJ', nama: 'Kelab Pencegahan Jenayah', kategori: 'Kelab & Persatuan', field: 'Kelab_Persatuan', color: '#1d4ed8', soft: '#eff6ff', takwimDateCol: 'F', takwimNoteCol: 'G' },
-  { tab: 'KERJAYA', nama: 'Kelab Kerjaya', kategori: 'Kelab & Persatuan', field: 'Kelab_Persatuan', color: '#1d4ed8', soft: '#eff6ff', takwimDateCol: 'F', takwimNoteCol: 'G' },
 
   // 5 Sukan & Permainan (SKSJ Crimson)
   { tab: 'OLAHRAGA', nama: 'Olahraga', kategori: 'Sukan & Permainan', field: 'Sukan_Permainan', color: '#a91d26', soft: '#fdf2f3', takwimDateCol: 'J', takwimNoteCol: 'K' },
@@ -94,7 +93,7 @@ function onOpen() {
     .createMenu('Koku360 Tahun 3')
     .addItem('1. Segerak Murid Tahun 3 dari Sheets Induk (Murid_T3)', 'syncMuridTahun3FromMaster')
     .addItem('2. Segerak Tarikh Takwim dari Sheets Tahap 2', 'syncTakwimFromTahap2')
-    .addItem('3. Bina / Format Semula Semua Tab Tahun 3 (16 Unit + Takwim)', 'setupKehadiranTahun3Workbook')
+    .addItem('3. Bina / Format Semula Semua Tab Tahun 3 (15 Unit + Takwim)', 'setupKehadiranTahun3Workbook')
     .addItem('4. Kemas Kini Pautan & Ringkasan API', 'buildRingkasanAndDashboard_')
     .addSeparator()
     .addItem('5. Kunci Ketat Sel (Guru Hanya Boleh Tick & Isi Nama Guru)', 'applySheetProtections')
@@ -147,7 +146,7 @@ function onEdit(e) {
 
 /**
  * ============================================================================
- * FUNGSI UTAMA SEKALI KLIK: BINA BUKU KERJA KEHADIRAN KOKU TAHUN 3 (19 TAB)
+ * FUNGSI UTAMA SEKALI KLIK: BINA BUKU KERJA KEHADIRAN KOKU TAHUN 3 (18 TAB)
  * ============================================================================
  */
 function setupKehadiranTahun3Workbook() {
@@ -162,10 +161,18 @@ function setupKehadiranTahun3Workbook() {
     takwimSynced = Boolean(syncRes && syncRes.synced);
   } catch (tkErr) {}
 
-  // 2. Bina kesemua 16 tab Unit Kokurikulum Tahun 3 (maks 50 murid/unit)
+  // 2. Bina kesemua 15 tab Unit Kokurikulum Tahun 3 (maks 50 murid/unit · tanpa Kelab Kerjaya)
   KOKU_UNITS.forEach(function (unit) {
     buildUnitSheet_(ss, unit);
   });
+
+  // Sembunyikan tab KERJAYA lama (jika pernah dibina) supaya guru tidak tersilap tanda
+  var legacyKerjaya = ss.getSheetByName('KERJAYA');
+  if (legacyKerjaya && !legacyKerjaya.isSheetHidden()) {
+    try {
+      legacyKerjaya.hideSheet();
+    } catch (hideErr) {}
+  }
 
   // 3. Bina tab DASHBOARD & RINGKASAN_SESI
   buildRingkasanAndDashboard_();
@@ -176,7 +183,7 @@ function setupKehadiranTahun3Workbook() {
     ss.deleteSheet(defaultSheet);
   }
 
-  // Susun kedudukan tab: DASHBOARD, TAKWIM, 16 unit, RINGKASAN_SESI
+  // Susun kedudukan tab: DASHBOARD, TAKWIM, 15 unit, RINGKASAN_SESI
   reorderTabs_(ss);
 
   // Pasang kunci ketat sel secara automatik
@@ -187,7 +194,7 @@ function setupKehadiranTahun3Workbook() {
 
   try {
     ss.toast(
-      'Siap! 19 tab Koku Tahun 3 (maks 50 murid/unit) telah dibina & dikunci ketat' +
+      'Siap! 18 tab Koku Tahun 3 (15 unit tanpa Kelab Kerjaya · maks 50 murid/unit) telah dibina & dikunci ketat' +
         (takwimSynced ? ' · Takwim disegerak dari Tahap 2.' : '.'),
       'Koku360 Tahun 3',
       8
@@ -383,7 +390,9 @@ function syncMuridTahun3FromMaster() {
       totalAdded +
       ' · Dikemaskini: ' +
       totalUpdated +
-      ' merentas 16 unit.';
+      ' merentas ' +
+      KOKU_UNITS.length +
+      ' unit.';
     if (totalSkipped > 0) {
       msg += ' (Amaran: ' + totalSkipped + ' rekod melebihi had ' + MAX_STUDENTS + ' murid/unit.)';
     }
@@ -791,7 +800,7 @@ function buildRingkasanAndDashboard_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var baseUrl = ss.getUrl();
 
-  // --- 1. TAB RINGKASAN_SESI (16 unit x 15 perjumpaan = 240 baris formula live) ---
+  // --- 1. TAB RINGKASAN_SESI (15 unit x 15 perjumpaan = 225 baris formula live) ---
   var ringSheet = ss.getSheetByName('RINGKASAN_SESI') || ss.insertSheet('RINGKASAN_SESI');
   ringSheet.setTabColor('#64748b');
   ringSheet.clear();
@@ -801,7 +810,7 @@ function buildRingkasanAndDashboard_() {
     'Catatan_Takwim', 'Hadir_Murid', 'Jumlah_Murid', 'Peratus',
     'Hadir_Guru', 'Jumlah_Guru_Daftar'
   ];
-  ensureDimensions_(ringSheet, 245, rHeaders.length);
+  ensureDimensions_(ringSheet, KOKU_UNITS.length * 15 + 5, rHeaders.length);
   ringSheet.getRange(1, 1, 1, rHeaders.length).setValues([rHeaders])
     .setBackground('#141c2b').setFontColor('#ffffff').setFontWeight('bold').setFontSize(9);
   ringSheet.setFrozenRows(1);
@@ -834,11 +843,13 @@ function buildRingkasanAndDashboard_() {
   ringSheet.getRange(2, 1, rRows.length, rHeaders.length).setValues(rRows);
   ringSheet.getRange(2, 7, rRows.length, 1).setNumberFormat('yyyy-mm-dd');
 
-  // --- 2. TAB DASHBOARD (RUMUSAN VISUAL 16 UNIT TAHUN 3) ---
+  // --- 2. TAB DASHBOARD (RUMUSAN VISUAL 15 UNIT TAHUN 3 — TANPA KELAB KERJAYA) ---
+  var unitCount = KOKU_UNITS.length;
+  var lastDashRow = 7 + unitCount;
   var dash = ss.getSheetByName('DASHBOARD') || ss.insertSheet('DASHBOARD');
   dash.setTabColor('#d4a017');
   dash.clear();
-  ensureDimensions_(dash, 26, 9);
+  ensureDimensions_(dash, lastDashRow + 3, 9);
 
   dash.getRange('A1:I1').merge()
     .setValue('DASHBOARD KEHADIRAN KOKURIKULUM TAHUN 3 · SK SUBANG JAYA · SESI ' + SESI_AKTIF)
@@ -847,15 +858,15 @@ function buildRingkasanAndDashboard_() {
   dash.setRowHeight(1, 40);
 
   dash.getRange('A2:I2').merge()
-    .setValue('Khusus Murid Tahun 3 (maks 50 murid/unit) · Disegerak terus dengan menu Koku Tahun 3 di Portal Web Koku360 SKSJ.')
+    .setValue('Khusus Murid Tahun 3 (15 unit tanpa Kelab Kerjaya · maks 50 murid/unit) · Disegerak terus dengan Koku360 SKSJ.')
     .setBackground('#fdf2f3').setFontColor('#8e161e').setFontSize(9.5).setVerticalAlignment('middle');
   dash.setRowHeight(2, 24);
 
   var kpis = [
-    { cols: 'A4:B4', valCols: 'A5:B5', label: 'UNIT AKTIF (T3)', formula: '=COUNTA(C8:C23)', fmt: '0' },
-    { cols: 'C4:D4', valCols: 'C5:D5', label: 'JUMLAH SESI DILAKSANA', formula: '=SUM(F8:F23)', fmt: '0' },
-    { cols: 'E4:F4', valCols: 'E5:F5', label: 'UNIT CAPAI MIN ' + MIN_PERJUMPAAN + ' SESI', formula: '=COUNTIF(F8:F23,">=' + MIN_PERJUMPAAN + '") & " / 16"', fmt: '@' },
-    { cols: 'G4:I4', valCols: 'G5:I5', label: 'JUMLAH REKOD HADIR MURID T3', formula: '=SUM(G8:G23)', fmt: '#,##0' }
+    { cols: 'A4:B4', valCols: 'A5:B5', label: 'UNIT AKTIF (T3)', formula: '=COUNTA(C8:C' + lastDashRow + ')', fmt: '0' },
+    { cols: 'C4:D4', valCols: 'C5:D5', label: 'JUMLAH SESI DILAKSANA', formula: '=SUM(F8:F' + lastDashRow + ')', fmt: '0' },
+    { cols: 'E4:F4', valCols: 'E5:F5', label: 'UNIT CAPAI MIN ' + MIN_PERJUMPAAN + ' SESI', formula: '=COUNTIF(F8:F' + lastDashRow + ',">=' + MIN_PERJUMPAAN + '") & " / ' + unitCount + '"', fmt: '@' },
+    { cols: 'G4:I4', valCols: 'G5:I5', label: 'JUMLAH REKOD HADIR MURID T3', formula: '=SUM(G8:G' + lastDashRow + ')', fmt: '#,##0' }
   ];
   kpis.forEach(function (k) {
     dash.getRange(k.cols).merge().setValue(k.label).setBackground('#f1f5f9').setFontColor('#475569').setFontWeight('bold').setFontSize(8.5).setHorizontalAlignment('center').setVerticalAlignment('middle');
@@ -895,23 +906,23 @@ function buildRingkasanAndDashboard_() {
   dash.getRange(8, 1, dRows.length, 9).setValues(dRows)
     .setFontFamily('Inter').setFontSize(9.5).setVerticalAlignment('middle')
     .setBorder(true, true, true, true, true, true, '#e2e8f0', SpreadsheetApp.BorderStyle.SOLID);
-  dash.getRange('A8:A23').setHorizontalAlignment('center');
-  dash.getRange('D8:H23').setHorizontalAlignment('center');
-  dash.getRange('G8:G23').setNumberFormat('#,##0').setFontWeight('bold');
-  dash.getRange('I8:I23').setHorizontalAlignment('center').setFontWeight('bold').setFontColor('#a91d26');
+  dash.getRange('A8:A' + lastDashRow).setHorizontalAlignment('center');
+  dash.getRange('D8:H' + lastDashRow).setHorizontalAlignment('center');
+  dash.getRange('G8:G' + lastDashRow).setNumberFormat('#,##0').setFontWeight('bold');
+  dash.getRange('I8:I' + lastDashRow).setHorizontalAlignment('center').setFontWeight('bold').setFontColor('#a91d26');
 
-  for (var dr = 8; dr <= 23; dr++) dash.setRowHeight(dr, 25);
+  for (var dr = 8; dr <= lastDashRow; dr++) dash.setRowHeight(dr, 25);
 
   var dRules = [
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo('LENGKAP').setBackground('#dcfce7').setFontColor('#166534')
-      .setRanges([dash.getRange('H8:H23')]).build(),
+      .setRanges([dash.getRange('H8:H' + lastDashRow)]).build(),
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextStartsWith('AKTIF').setBackground('#fef9c3').setFontColor('#854d0e')
-      .setRanges([dash.getRange('H8:H23')]).build(),
+      .setRanges([dash.getRange('H8:H' + lastDashRow)]).build(),
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo('BELUM MULA').setBackground('#f1f5f9').setFontColor('#64748b')
-      .setRanges([dash.getRange('H8:H23')]).build()
+      .setRanges([dash.getRange('H8:H' + lastDashRow)]).build()
   ];
   dash.setConditionalFormatRules(dRules);
 

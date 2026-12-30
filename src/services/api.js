@@ -1,20 +1,23 @@
 import {
-  ADMIN_PASSCODE,
-  PORTAL_PASSCODE,
   getGasUrl,
   getSessionAdminPasscode,
   getSessionPortalPasscode,
 } from '../config/appConfig';
-import {
-  buildDemoSeedData,
-  buildDemoTahun3SeedData,
-  calcKehadiranPeratus,
-} from '../data/sksjData';
+import { calcKehadiranPeratus, createClientRecordId } from '../data/sksjData';
 
 const DEMO_DB_KEY = 'koku360_demo_db_v2';
-const DEMO_T3_DB_KEY = 'koku360_demo_t3_db_v1';
+const DEMO_T3_DB_KEY = 'koku360_demo_t3_db_v2';
+const DEFAULT_READ_TIMEOUT_MS = 25000;
 let memoryDemoDb = null;
 let memoryDemoT3Db = null;
+let demoSeedModulePromise = null;
+
+function getDemoSeedModule() {
+  if (!demoSeedModulePromise) {
+    demoSeedModulePromise = import('../data/demoSeedData');
+  }
+  return demoSeedModulePromise;
+}
 
 function slug(str) {
   return String(str || '')
@@ -23,7 +26,57 @@ function slug(str) {
     .replace(/^_|_$/g, '');
 }
 
-function loadDemoDb() {
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = DEFAULT_READ_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      ...options,
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    if (!res.ok) {
+      throw new Error(`Pelayan memulangkan ralat HTTP ${res.status}.`);
+    }
+
+    const rawText = await res.text();
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      throw new Error('Maklum balas pelayan Google Apps Script tidak sah. Sila semak pautan Web App.');
+    }
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err?.name === 'AbortError') {
+      throw new Error('Sambungan ke Google Apps Script melebihi had masa. Sila cuba semula.');
+    }
+    throw err;
+  }
+}
+
+async function postReadAction(gasUrl, body, timeoutMs = DEFAULT_READ_TIMEOUT_MS) {
+  return fetchJsonWithTimeout(
+    gasUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        ...body,
+        portalPasscode: body.portalPasscode || getSessionPortalPasscode(),
+        adminPasscode: body.adminPasscode || getSessionAdminPasscode(),
+      }),
+    },
+    timeoutMs
+  );
+}
+
+function isLegacyUnknownPostAction(json) {
+  return Boolean(json && json.ok === false && String(json.error || '').includes('Tindakan POST tidak dikenali'));
+}
+
+async function loadDemoDb() {
   try {
     const raw = localStorage.getItem(DEMO_DB_KEY);
     if (raw) {
@@ -37,6 +90,7 @@ function loadDemoDb() {
   if (memoryDemoDb && memoryDemoDb.tetapan && Array.isArray(memoryDemoDb.murid)) {
     return memoryDemoDb;
   }
+  const { buildDemoSeedData } = await getDemoSeedModule();
   const seed = buildDemoSeedData();
   saveDemoDb(seed);
   return seed;
@@ -51,7 +105,7 @@ function saveDemoDb(db) {
   }
 }
 
-function loadDemoT3Db() {
+async function loadDemoT3Db() {
   try {
     const raw = localStorage.getItem(DEMO_T3_DB_KEY);
     if (raw) {
@@ -65,6 +119,7 @@ function loadDemoT3Db() {
   if (memoryDemoT3Db && Array.isArray(memoryDemoT3Db.murid)) {
     return memoryDemoT3Db;
   }
+  const { buildDemoTahun3SeedData } = await getDemoSeedModule();
   const seed = buildDemoTahun3SeedData();
   saveDemoT3Db(seed);
   return seed;
@@ -79,7 +134,8 @@ function saveDemoT3Db(db) {
   }
 }
 
-export function resetDemoDb() {
+export async function resetDemoDb() {
+  const { buildDemoSeedData, buildDemoTahun3SeedData } = await getDemoSeedModule();
   const seed = buildDemoSeedData();
   saveDemoDb(seed);
   const t3Seed = buildDemoTahun3SeedData();
@@ -95,21 +151,66 @@ export async function testGasConnection(url) {
   const target = String(url || '').trim();
   if (!target) throw new Error('Sila masukkan URL Google Apps Script Web App (/exec).');
   const sep = target.includes('?') ? '&' : '?';
-  const res = await fetch(`${target}${sep}action=ping`, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  const json = await fetchJsonWithTimeout(`${target}${sep}action=ping`, { method: 'GET' }, 15000);
   if (!json.ok) throw new Error(json.error || 'Sambungan gagal.');
   return json;
+}
+
+/**
+ * Pengesahan kata laluan Guru di pihak pelayan GAS (tiada kata laluan tetap dalam bundle JS).
+ */
+export async function verifyPortalPasscode(passcode) {
+  const clean = String(passcode || '').trim();
+  if (!clean) return { ok: true, valid: false };
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    return { ok: true, valid: clean.length >= 4, demo: true };
+  }
+
+  const json = await fetchJsonWithTimeout(
+    gasUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'verifyPortalPasscode',
+        passcode: clean,
+        portalPasscode: clean,
+      }),
+    },
+    18000
+  );
+
+  if (json && json.ok === true && typeof json.valid === 'boolean') {
+    return json;
+  }
+  if (json && json.valid === false && json.error) {
+    return json;
+  }
+  // Keserasian peralihan jika gas/Code.gs versi baharu belum di-deploy semula:
+  // Pada Code.gs lama, portalPasscode disemak SEBELUM switch; jika kod tepat, barulah ia memulangkan 'Tindakan POST tidak dikenali'.
+  if (isLegacyUnknownPostAction(json)) {
+    return { ok: true, valid: true, legacyFallback: true };
+  }
+  if (String(json?.error || '').toLowerCase().includes('akses ditolak')) {
+    return { ok: true, valid: false };
+  }
+  throw new Error(json?.error || 'Gagal mengesahkan kata laluan portal.');
 }
 
 export async function fetchBootstrap(fresh = false) {
   const gasUrl = getGasUrl();
   if (!gasUrl) {
-    return { mode: 'demo', data: loadDemoDb() };
+    return { mode: 'demo', data: await loadDemoDb() };
   }
-  const sep = gasUrl.includes('?') ? '&' : '?';
-  const url = `${gasUrl}${sep}action=bootstrap${fresh ? '&fresh=1' : ''}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  let json = await postReadAction(gasUrl, { action: 'bootstrap', fresh: Boolean(fresh) });
+  if (isLegacyUnknownPostAction(json)) {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    json = await fetchJsonWithTimeout(
+      `${gasUrl}${sep}action=bootstrap${fresh ? '&fresh=1' : ''}`,
+      { method: 'GET' }
+    );
+  }
   if (!json.ok) {
     throw new Error(json.error || 'Gagal memuat turun data daripada Google Sheets.');
   }
@@ -137,15 +238,22 @@ export async function fetchUnitAttendance(unitName, fresh = false, fallbackDb = 
   };
 
   if (!gasUrl) {
-    return buildLocalFallback(fallbackDb || loadDemoDb(), 'demo');
+    return buildLocalFallback(fallbackDb || (await loadDemoDb()), 'demo');
   }
 
-  const sep = gasUrl.includes('?') ? '&' : '?';
-  const url = `${gasUrl}${sep}action=unitAttendance&unit=${encodeURIComponent(unitName)}${fresh ? '&fresh=1' : ''}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  let json = await postReadAction(gasUrl, {
+    action: 'unitAttendance',
+    unit: unitName,
+    fresh: Boolean(fresh),
+  });
+  if (isLegacyUnknownPostAction(json)) {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    json = await fetchJsonWithTimeout(
+      `${gasUrl}${sep}action=unitAttendance&unit=${encodeURIComponent(unitName)}${fresh ? '&fresh=1' : ''}`,
+      { method: 'GET' }
+    );
+  }
   if (!json.ok) {
-    // Keserasian ke belakang jika Code.gs baharu belum di-deploy semula
     if (String(json.error || '').includes('tidak dikenali')) {
       return buildLocalFallback(fallbackDb || {}, 'legacy_gas');
     }
@@ -161,10 +269,14 @@ export async function testKehadiranSheetConnection(sheetUrlOrId) {
   if (!gasUrl) {
     throw new Error('Sambungkan Google Apps Script Web App terlebih dahulu sebelum menguji Sheets Kehadiran.');
   }
-  const sep = gasUrl.includes('?') ? '&' : '?';
-  const url = `${gasUrl}${sep}action=testKehadiranSheet&url=${encodeURIComponent(target)}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  let json = await postReadAction(gasUrl, { action: 'testKehadiranSheet', url: target });
+  if (isLegacyUnknownPostAction(json)) {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    json = await fetchJsonWithTimeout(
+      `${gasUrl}${sep}action=testKehadiranSheet&url=${encodeURIComponent(target)}`,
+      { method: 'GET' }
+    );
+  }
   if (!json.ok) {
     throw new Error(json.error || 'Gagal menguji pautan Google Sheets Kehadiran.');
   }
@@ -177,12 +289,16 @@ export async function testKehadiranSheetConnection(sheetUrlOrId) {
 export async function fetchTahun3Bootstrap(fresh = false) {
   const gasUrl = getGasUrl();
   if (!gasUrl) {
-    return { mode: 'demo', data: loadDemoT3Db() };
+    return { mode: 'demo', data: await loadDemoT3Db() };
   }
-  const sep = gasUrl.includes('?') ? '&' : '?';
-  const url = `${gasUrl}${sep}action=tahun3Bootstrap${fresh ? '&fresh=1' : ''}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  let json = await postReadAction(gasUrl, { action: 'tahun3Bootstrap', fresh: Boolean(fresh) });
+  if (isLegacyUnknownPostAction(json)) {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    json = await fetchJsonWithTimeout(
+      `${gasUrl}${sep}action=tahun3Bootstrap${fresh ? '&fresh=1' : ''}`,
+      { method: 'GET' }
+    );
+  }
   if (!json.ok) {
     if (String(json.error || '').includes('tidak dikenali')) {
       return {
@@ -231,13 +347,21 @@ export async function fetchTahun3UnitAttendance(unitName, fresh = false, fallbac
   };
 
   if (!gasUrl) {
-    return buildLocalFallback(fallbackT3Db || loadDemoT3Db(), 'demo');
+    return buildLocalFallback(fallbackT3Db || (await loadDemoT3Db()), 'demo');
   }
 
-  const sep = gasUrl.includes('?') ? '&' : '?';
-  const url = `${gasUrl}${sep}action=tahun3UnitAttendance&unit=${encodeURIComponent(unitName)}${fresh ? '&fresh=1' : ''}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  let json = await postReadAction(gasUrl, {
+    action: 'tahun3UnitAttendance',
+    unit: unitName,
+    fresh: Boolean(fresh),
+  });
+  if (isLegacyUnknownPostAction(json)) {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    json = await fetchJsonWithTimeout(
+      `${gasUrl}${sep}action=tahun3UnitAttendance&unit=${encodeURIComponent(unitName)}${fresh ? '&fresh=1' : ''}`,
+      { method: 'GET' }
+    );
+  }
   if (!json.ok) {
     if (String(json.error || '').includes('tidak dikenali')) {
       return buildLocalFallback(fallbackT3Db || {}, 'legacy_gas');
@@ -254,10 +378,14 @@ export async function testTahun3SheetConnection(sheetUrlOrId) {
   if (!gasUrl) {
     throw new Error('Sambungkan Google Apps Script Web App terlebih dahulu sebelum menguji Sheets Tahun 3.');
   }
-  const sep = gasUrl.includes('?') ? '&' : '?';
-  const url = `${gasUrl}${sep}action=testTahun3Sheet&url=${encodeURIComponent(target)}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  const json = await res.json();
+  let json = await postReadAction(gasUrl, { action: 'testTahun3Sheet', url: target });
+  if (isLegacyUnknownPostAction(json)) {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    json = await fetchJsonWithTimeout(
+      `${gasUrl}${sep}action=testTahun3Sheet&url=${encodeURIComponent(target)}`,
+      { method: 'GET' }
+    );
+  }
   if (!json.ok) {
     throw new Error(json.error || 'Gagal menguji pautan Google Sheets Kehadiran Tahun 3.');
   }
@@ -292,17 +420,7 @@ export async function resolveDriveImages(urls = []) {
   }
 
   try {
-    const res = await fetch(gasUrl, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'resolveDriveImages',
-        urls: list,
-        portalPasscode: getSessionPortalPasscode() || PORTAL_PASSCODE,
-      }),
-    });
-    const json = await res.json();
+    const json = await postReadAction(gasUrl, { action: 'resolveDriveImages', urls: list }, 25000);
     if (json && json.ok === true && Array.isArray(json.images)) {
       return json.images.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
     }
@@ -313,33 +431,55 @@ export async function resolveDriveImages(urls = []) {
 }
 
 /**
- * Pengesahan kata laluan Admin di pihak pelayan (tidak lagi dedah admin_passcode dalam bootstrap).
+ * Pengesahan kata laluan Admin di pihak pelayan (tidak lagi dedah admin_passcode dalam bootstrap/bundle).
  */
 export async function verifyAdminPasscode(passcode) {
   const clean = String(passcode || '').trim();
   if (!clean) return { ok: true, valid: false };
   const gasUrl = getGasUrl();
   if (!gasUrl) {
-    const demoDb = loadDemoDb();
-    const expected = String(demoDb.tetapan?.admin_passcode || '').trim() || ADMIN_PASSCODE;
-    return { ok: true, valid: clean === expected };
+    const demoDb = await loadDemoDb();
+    const expected = String(demoDb.tetapan?.admin_passcode || '').trim();
+    return { ok: true, valid: expected ? clean === expected : clean.length >= 4, demo: true };
   }
 
-  const res = await fetch(gasUrl, {
-    method: 'POST',
-    redirect: 'follow',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action: 'verifyAdminPasscode', passcode: clean }),
-  });
-  const json = await res.json();
+  const json = await fetchJsonWithTimeout(
+    gasUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'verifyAdminPasscode', passcode: clean }),
+    },
+    18000
+  );
   if (json && json.ok === true && typeof json.valid === 'boolean') {
     return json;
   }
-  // Keserasian ke belakang jika pengguna belum deploy semula Code.gs versi baharu
-  if (String(json?.error || '').includes('tidak dikenali')) {
-    return { ok: true, valid: clean === ADMIN_PASSCODE, legacyFallback: true };
+  if (json && json.valid === false && json.error) {
+    return json;
   }
   throw new Error(json?.error || 'Gagal mengesahkan kata laluan Admin.');
+}
+
+/**
+ * Pastikan rekod baharu mempunyai ID unik dari pihak klien sebelum dihantar supaya
+ * cubaan semula automatik (retry) tidak mencipta rekod berganda jika berlaku timeout rangkaian.
+ */
+function attachIdempotentRecordId(action, payload) {
+  if (!payload || typeof payload !== 'object' || !payload.data) return payload;
+  const data = { ...payload.data };
+  if (action === 'saveLaporanAktiviti' && !data.id) {
+    data.id = createClientRecordId('LAP');
+  } else if (action === 'savePenyertaan' && !data.id) {
+    data.id = createClientRecordId('CAPAI');
+  } else if (action === 'savePertandingan' && !data.id) {
+    data.id = createClientRecordId('TANDING');
+  } else if (action === 'saveMurid' && !data.idMurid) {
+    data.idMurid = createClientRecordId('M');
+  } else if (action === 'saveMuridTahun3' && !data.idMurid) {
+    data.idMurid = createClientRecordId('M3');
+  }
+  return { ...payload, data };
 }
 
 /**
@@ -347,23 +487,24 @@ export async function verifyAdminPasscode(passcode) {
  * atau melaksanakan operasi penuh pada Demo DB apabila belum disambung ke GAS.
  */
 export async function postAction(action, payload = {}) {
+  const safePayload = attachIdempotentRecordId(action, payload);
   const gasUrl = getGasUrl();
   if (!gasUrl) {
-    return runDemoMutation(action, payload);
+    return runDemoMutation(action, safePayload);
   }
 
   const authBody = {
     action,
-    ...payload,
-    portalPasscode: payload.portalPasscode || getSessionPortalPasscode() || PORTAL_PASSCODE,
-    adminPasscode: payload.adminPasscode || getSessionAdminPasscode() || '',
+    ...safePayload,
+    portalPasscode: safePayload.portalPasscode || getSessionPortalPasscode(),
+    adminPasscode: safePayload.adminPasscode || getSessionAdminPasscode(),
   };
 
   // Auto-retry sehingga 2 kali dengan backoff + jitter jika pelayan GAS sibuk (LockService)
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
     try {
       const res = await fetch(gasUrl, {
         method: 'POST',
@@ -430,8 +571,8 @@ function removeByKey(list, keyField, idVal) {
   if (idx >= 0) list.splice(idx, 1);
 }
 
-function runDemoMutation(action, payload) {
-  const db = loadDemoDb();
+async function runDemoMutation(action, payload) {
+  const db = await loadDemoDb();
   const now = new Date().toISOString();
   const data = payload.data || {};
   let result = {};
@@ -566,7 +707,7 @@ function runDemoMutation(action, payload) {
       break;
 
     case 'saveRphTahun3': {
-      const t3Db = loadDemoT3Db();
+      const t3Db = await loadDemoT3Db();
       const p = Number(data.perjumpaan);
       const rphId = data.rphId || `T3_${slug(data.unit)}_P${p}`;
       upsertByKey(t3Db.rph, 'RPH_ID', {
@@ -595,14 +736,17 @@ function runDemoMutation(action, payload) {
     }
 
     case 'deleteRphTahun3': {
-      const t3Db = loadDemoT3Db();
+      const t3Db = await loadDemoT3Db();
       removeByKey(t3Db.rph, 'RPH_ID', payload.id);
       saveDemoT3Db(t3Db);
       return { ok: true, result: { deleted: true }, timestamp: now, tahun3Data: t3Db };
     }
 
     case 'saveMuridTahun3': {
-      const t3Db = loadDemoT3Db();
+      const t3Db = await loadDemoT3Db();
+      if (String(data.kelabPersatuan || '').trim().toLowerCase() === 'kelab kerjaya') {
+        throw new Error('Kelab Kerjaya tidak ditawarkan bagi murid Kokurikulum Tahun 3.');
+      }
       const idMurid = data.idMurid || `M3_${Date.now().toString().slice(-6)}`;
       upsertByKey(t3Db.murid, 'ID_Murid', {
         ID_Murid: idMurid,
@@ -620,18 +764,22 @@ function runDemoMutation(action, payload) {
     }
 
     case 'deleteMuridTahun3': {
-      const t3Db = loadDemoT3Db();
+      const t3Db = await loadDemoT3Db();
       removeByKey(t3Db.murid, 'ID_Murid', payload.id);
       saveDemoT3Db(t3Db);
       return { ok: true, result: { deleted: true }, timestamp: now, tahun3Data: t3Db };
     }
 
     case 'importMuridTahun3Bulk': {
-      const t3Db = loadDemoT3Db();
+      const t3Db = await loadDemoT3Db();
       const rows = payload.rows || [];
       const base = Date.now().toString().slice(-5);
       rows.forEach((r, idx) => {
         if (!r.nama) return;
+        const cleanKp =
+          String(r.kelabPersatuan || '').trim().toLowerCase() === 'kelab kerjaya'
+            ? ''
+            : r.kelabPersatuan || '';
         t3Db.murid.push({
           ID_Murid: r.idMurid || `M3_${base}_${idx + 1}`,
           Nama: String(r.nama).trim().toUpperCase(),
@@ -639,7 +787,7 @@ function runDemoMutation(action, payload) {
           Tahun: String(r.tahun || '3').trim() || '3',
           Jantina: String(r.jantina || '').trim().toUpperCase(),
           Unit_Beruniform: r.unitBeruniform || '',
-          Kelab_Persatuan: r.kelabPersatuan || '',
+          Kelab_Persatuan: cleanKp,
           Sukan_Permainan: r.sukanPermainan || '',
           Status: 'ACTIVE',
         });
@@ -849,8 +997,8 @@ function runDemoMutation(action, payload) {
     }
 
     case 'changeAdminPasscode': {
-      const expected = String(db.tetapan?.admin_passcode || '').trim() || ADMIN_PASSCODE;
-      if (String(payload.currentPasscode || '').trim() !== expected) {
+      const expected = String(db.tetapan?.admin_passcode || '').trim();
+      if (expected && String(payload.currentPasscode || '').trim() !== expected) {
         throw new Error('Kata laluan Admin semasa tidak tepat.');
       }
       db.tetapan.admin_passcode = String(payload.newPasscode || '').trim();

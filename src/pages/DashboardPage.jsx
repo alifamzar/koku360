@@ -24,6 +24,11 @@ export default function DashboardPage({ db, onNavigate }) {
 
   const avgAttendance = useMemo(() => {
     if (sessions.length === 0) return null;
+    const totalHadir = sessions.reduce((acc, s) => acc + Math.max(0, Number(s.Hadir_Murid || 0)), 0);
+    const totalMuridSesi = sessions.reduce((acc, s) => acc + Math.max(0, Number(s.Jumlah_Murid || 0)), 0);
+    if (totalMuridSesi > 0) {
+      return ((totalHadir / totalMuridSesi) * 100).toFixed(1);
+    }
     const sum = sessions.reduce((acc, s) => acc + Number(s.Peratus || 0), 0);
     return (sum / sessions.length).toFixed(1);
   }, [sessions]);

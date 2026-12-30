@@ -23,9 +23,10 @@ import {
   MASA_PRESETS_TAHUN3,
   SCHOOL_INFO,
   TAHUN3_MAX_STUDENTS,
-  UNITS,
+  UNITS_TAHUN3,
   formatTarikhDMY,
   getHariFromDate,
+  getTodayLocalIso,
   getUnitMeta,
 } from '../data/sksjData';
 import { fetchTahun3UnitAttendance } from '../services/api';
@@ -59,7 +60,6 @@ const UNIT_SHORT_BUTTON_LABEL = {
   PAI: 'PAI',
   STEM: 'STEM',
   KPJ: 'KPJ',
-  KERJAYA: 'Kerjaya',
   OLAHRAGA: 'Olahraga',
   BOLASEPAK: 'Bola Sepak',
   BOLAJARING: 'Bola Jaring',
@@ -137,7 +137,8 @@ export default function KokuTahun3Page({
   const maxP = Math.min(15, Math.max(minP, Number(tetapan.max_perjumpaan || 15)));
   const defaultPkKoku = tetapan.pk_koku || SCHOOL_INFO.pkKoku;
 
-  const defaultUnit = myUnits[0] || UNITS[0].nama;
+  const defaultUnit =
+    (myUnits || []).find((u) => UNITS_TAHUN3.some((item) => item.nama === u)) || UNITS_TAHUN3[0].nama;
   const [activeTab, setActiveTab] = useState('kehadiran'); // 'kehadiran' | 'rph'
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit);
 
@@ -165,7 +166,7 @@ export default function KokuTahun3Page({
   const activeRphKeyRef = useRef(`${defaultUnit}__1__0`);
   const [rphFeedback, setRphFeedback] = useState({ status: 'idle' });
   const [rphForm, setRphForm] = useState({
-    tarikh: new Date().toISOString().slice(0, 10),
+    tarikh: getTodayLocalIso(),
     masa: DEFAULT_MASA,
     tempat: '',
     kehadiranAhli: '',
@@ -188,7 +189,7 @@ export default function KokuTahun3Page({
     return () => onDirtyChange?.(false);
   }, [onDirtyChange]);
 
-  const unitMeta = getUnitMeta(selectedUnit) || UNITS[0];
+  const unitMeta = getUnitMeta(selectedUnit) || UNITS_TAHUN3[0];
   const catVisual = getCategoryVisual(unitMeta.kategori);
   const CatIcon = catVisual.icon;
 
@@ -405,7 +406,7 @@ export default function KokuTahun3Page({
       : '';
     const attendanceGuru = linkedRphAttendance?.Jumlah_Guru || '';
     const fallbackDate =
-      linkedRphAttendance?.Tarikh || linkedRphTakwim?.tarikh || new Date().toISOString().slice(0, 10);
+      linkedRphAttendance?.Tarikh || linkedRphTakwim?.tarikh || getTodayLocalIso();
 
     if (existingRph) {
       const attTime = linkedRphAttendance?.Kemaskini ? Date.parse(linkedRphAttendance.Kemaskini) : NaN;
@@ -857,7 +858,7 @@ export default function KokuTahun3Page({
             </section>
           )}
 
-          {/* 16-Unit Quick Picker Card + Google Sheets CTA */}
+          {/* 15-Unit Quick Picker Card + Google Sheets CTA */}
           <section className="k-card p-5 sm:p-6 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center gap-3.5 min-w-0">
@@ -883,7 +884,7 @@ export default function KokuTahun3Page({
                   >
                     {CATEGORIES.map((cat) => (
                       <optgroup key={cat.id} label={cat.label}>
-                        {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
+                        {UNITS_TAHUN3.filter((u) => u.kategori === cat.id).map((u) => (
                           <option key={u.id} value={u.nama}>
                             {myUnits.includes(u.nama) ? '★ ' : ''}
                             {u.nama}
@@ -937,11 +938,11 @@ export default function KokuTahun3Page({
               </div>
             </div>
 
-            {/* 16 Unit Quick Buttons Grouped by Category */}
+            {/* 15 Unit Quick Buttons Grouped by Category (Tanpa Kelab Kerjaya) */}
             <div className="pt-4 border-t border-slate-100 space-y-2.5">
               {CATEGORIES.map((cat) => {
                 const cStyle = getCategoryVisual(cat.id);
-                const catUnits = UNITS.filter((u) => u.kategori === cat.id);
+                const catUnits = UNITS_TAHUN3.filter((u) => u.kategori === cat.id);
                 return (
                   <div key={cat.id} className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5">
                     <div className="flex items-center gap-1.5 w-36 shrink-0">
@@ -1434,7 +1435,7 @@ export default function KokuTahun3Page({
                   >
                     {CATEGORIES.map((cat) => (
                       <optgroup key={cat.id} label={cat.label}>
-                        {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
+                        {UNITS_TAHUN3.filter((u) => u.kategori === cat.id).map((u) => (
                           <option key={u.id} value={u.nama}>
                             {myUnits.includes(u.nama) ? '★ ' : ''}
                             {u.nama}

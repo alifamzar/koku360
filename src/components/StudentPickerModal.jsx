@@ -31,6 +31,7 @@ export default function StudentPickerModal({
   const [filterMode, setFilterMode] = useState(defaultUnit ? 'unit' : 'semua');
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit || '');
   const [selectedKelas, setSelectedKelas] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [pickedMap, setPickedMap] = useState(() => buildPickedMap(initialSelected));
   const wasOpenRef = useRef(false);
 
@@ -44,7 +45,12 @@ export default function StudentPickerModal({
     setSelectedKelas('');
     setFilterMode(defaultUnit ? 'unit' : 'semua');
     setSelectedUnit(defaultUnit || '');
+    setVisibleLimit(60);
   }, [open, initialSelected, defaultUnit]);
+
+  useEffect(() => {
+    setVisibleLimit(60);
+  }, [search, filterMode, selectedUnit, selectedKelas]);
 
   useEffect(() => {
     if (!open) return;
@@ -124,9 +130,14 @@ export default function StudentPickerModal({
   };
 
   const pickedCount = Object.keys(pickedMap).length;
+  const displayedStudents = filtered.slice(0, visibleLimit);
+  const remainingCount = Math.max(0, filtered.length - displayedStudents.length);
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
@@ -232,31 +243,44 @@ export default function StudentPickerModal({
               Tiada murid sepadan dengan tapisan ini.
             </div>
           ) : (
-            filtered.map((s) => {
-              const checked = Boolean(pickedMap[s.ID_Murid]);
-              return (
-                <button
-                  key={s.ID_Murid}
-                  type="button"
-                  onClick={() => toggleOne(s)}
-                  className={`w-full px-4 py-2.5 flex items-center gap-3 text-left transition cursor-pointer ${
-                    checked ? 'bg-[#fdf2f3]/65' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  {checked ? (
-                    <CheckSquare className="w-4 h-4 text-[#a91d26] shrink-0" />
-                  ) : (
-                    <Square className="w-4 h-4 text-slate-300 shrink-0" />
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[13px] font-semibold text-zinc-900 truncate">{s.Nama}</div>
-                    <div className="text-[11.5px] text-zinc-500 truncate">
-                      {s.Kelas} · {s.Unit_Beruniform || '-'} · {s.Kelab_Persatuan || '-'} · {s.Sukan_Permainan || '-'}
+            <>
+              {displayedStudents.map((s) => {
+                const checked = Boolean(pickedMap[s.ID_Murid]);
+                return (
+                  <button
+                    key={s.ID_Murid}
+                    type="button"
+                    onClick={() => toggleOne(s)}
+                    className={`w-full px-4 py-2.5 flex items-center gap-3 text-left transition cursor-pointer ${
+                      checked ? 'bg-[#fdf2f3]/65' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    {checked ? (
+                      <CheckSquare className="w-4 h-4 text-[#a91d26] shrink-0" />
+                    ) : (
+                      <Square className="w-4 h-4 text-slate-300 shrink-0" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] font-semibold text-zinc-900 truncate">{s.Nama}</div>
+                      <div className="text-[11.5px] text-zinc-500 truncate">
+                        {s.Kelas} · {s.Unit_Beruniform || '-'} · {s.Kelab_Persatuan || '-'} · {s.Sukan_Permainan || '-'}
+                      </div>
                     </div>
-                  </div>
-                </button>
-              );
-            })
+                  </button>
+                );
+              })}
+              {remainingCount > 0 && (
+                <div className="p-3 text-center bg-zinc-50/60">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit((n) => n + 60)}
+                    className="k-btn-secondary text-xs py-1.5 px-4"
+                  >
+                    Papar 60 lagi ({remainingCount} murid berbaki)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
 

@@ -10,8 +10,6 @@
  */
 export const DEFAULT_GAS_URL =
   'https://script.google.com/macros/s/AKfycbzPiTx0IyKqQI8BMLXOMALd_2j8OMot6K_cGrls4v3XqOOc5U-5V1B-16ButeqcHI7uuw/exec';
-export const PORTAL_PASSCODE = '8212';
-export const ADMIN_PASSCODE = 'admin8212';
 
 const STORAGE_GAS_URL_KEY = 'koku360_gas_url_v1';
 const STORAGE_MY_UNITS_KEY = 'koku360_my_units_v1';
@@ -73,13 +71,17 @@ function safeLocalRemove(key) {
 }
 
 export function isPortalUnlocked() {
-  return safeSessionGet(SESSION_UNLOCK_KEY) === '1';
+  if (safeSessionGet(SESSION_UNLOCK_KEY) !== '1') return false;
+  if (getGasUrl() && !safeSessionGet(SESSION_PORTAL_PASS_KEY)) return false;
+  return true;
 }
 
 export function setPortalUnlocked(unlocked, passcode = '') {
   if (unlocked) {
     safeSessionSet(SESSION_UNLOCK_KEY, '1');
-    safeSessionSet(SESSION_PORTAL_PASS_KEY, String(passcode || PORTAL_PASSCODE));
+    if (passcode) {
+      safeSessionSet(SESSION_PORTAL_PASS_KEY, String(passcode));
+    }
   } else {
     safeSessionRemove(SESSION_UNLOCK_KEY);
     safeSessionRemove(SESSION_ADMIN_UNLOCK_KEY);
@@ -89,7 +91,7 @@ export function setPortalUnlocked(unlocked, passcode = '') {
 }
 
 export function getSessionPortalPasscode() {
-  return safeSessionGet(SESSION_PORTAL_PASS_KEY) || (isPortalUnlocked() ? PORTAL_PASSCODE : '');
+  return safeSessionGet(SESSION_PORTAL_PASS_KEY) || '';
 }
 
 export function isAdminUnlocked() {
