@@ -43,6 +43,7 @@ import {
   ensureMinProgressDuration,
   formatSaveTime,
 } from '../components/SaveProgressBanner';
+import KehadiranTopRefreshOverlay from '../components/KehadiranTopRefreshOverlay';
 
 const DEFAULT_MASA = MASA_PRESETS_TAHUN3[0];
 const T3_PDF_OPTIONS = { cohortLabel: 'Kokurikulum Tahun 3', filePrefix: 'T3' };
@@ -121,6 +122,8 @@ export default function KokuTahun3Page({
   db,
   t3Db,
   loadingT3,
+  isAppRefreshing = false,
+  sidebarRefreshSeq = 0,
   myUnits = [],
   onReloadTahun3,
   onSaveAction,
@@ -144,10 +147,12 @@ export default function KokuTahun3Page({
   const [query, setQuery] = useState('');
   const [unitDetail, setUnitDetail] = useState(null);
   const [loadingUnit, setLoadingUnit] = useState(false);
+  const [loadingFresh, setLoadingFresh] = useState(false);
   const [unitError, setUnitError] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [exportingType, setExportingType] = useState('');
   const fetchSeqRef = useRef(0);
+  const prevSidebarRefreshSeqRef = useRef(sidebarRefreshSeq);
 
   // --- RPH state ---
   const [rphPerjumpaan, setRphPerjumpaan] = useState(1);
@@ -210,10 +215,13 @@ export default function KokuTahun3Page({
     async (unitName, fresh = false) => {
       if (!t3Db) return;
       const seq = ++fetchSeqRef.current;
+      const startedAt = Date.now();
       setLoadingUnit(true);
+      setLoadingFresh(Boolean(fresh));
       setUnitError('');
       try {
         const data = await fetchTahun3UnitAttendance(unitName, fresh, t3Db);
+        if (fresh) await ensureMinProgressDuration(startedAt, 420);
         if (seq !== fetchSeqRef.current) return;
         setUnitDetail(data);
         const executed = (data?.sessions || [])
@@ -225,7 +233,10 @@ export default function KokuTahun3Page({
         if (seq !== fetchSeqRef.current) return;
         setUnitError(err?.message || 'Gagal memuatkan data kehadiran Koku Tahun 3.');
       } finally {
-        if (seq === fetchSeqRef.current) setLoadingUnit(false);
+        if (seq === fetchSeqRef.current) {
+          setLoadingUnit(false);
+          setLoadingFresh(false);
+        }
       }
     },
     [t3Db]
@@ -243,11 +254,22 @@ export default function KokuTahun3Page({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUnit, t3Loaded, t3SheetId, t3SessionCount, t3MuridCount]);
 
+  useEffect(() => {
+    if (sidebarRefreshSeq === prevSidebarRefreshSeqRef.current) return;
+    prevSidebarRefreshSeqRef.current = sidebarRefreshSeq;
+    if (t3Loaded && activeTab === 'kehadiran') {
+      loadUnitDetail(selectedUnit, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarRefreshSeq]);
+
   const handleManualRefresh = async () => {
+    const startedAt = Date.now();
     setRefreshingAll(true);
     try {
       await loadUnitDetail(selectedUnit, true);
       if (onReloadTahun3) await onReloadTahun3(true);
+      await ensureMinProgressDuration(startedAt, 450);
       showToast?.(`Data Koku Tahun 3 (${selectedUnit}) telah dikemas kini.`, 'success');
     } catch (err) {
       showToast?.(err?.message || 'Gagal mengemas kini data Koku Tahun 3.', 'error');
@@ -590,12 +612,30 @@ export default function KokuTahun3Page({
     }
   };
 
+  const isKehadiranTab = activeTab === 'kehadiran';
+  const isRefreshingNow = refreshingAll || isAppRefreshing || loadingT3 || loadingFresh;
+  const isTopLoading = isKehadiranTab && (isRefreshingNow || loadingUnit);
+  const shortUnitLabel = UNIT_SHORT_BUTTON_LABEL[unitMeta.id] || selectedUnit;
+  const topLoadingLabel = !t3Db
+    ? 'Memuatkan kehadiran Koku Tahun 3...'
+    : isRefreshingNow
+      ? `Menyegar semula kehadiran T3 · ${shortUnitLabel}...`
+      : `Memuatkan rekod kehadiran T3 · ${shortUnitLabel}...`;
+  const topLoadingSublabel = isRefreshingNow ? 'Memuatkan data terkini' : 'Sila tunggu sebentar';
+
   if (loadingT3 && !t3Db) {
     return (
-      <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-500">
-        <Loader2 className="w-6 h-6 animate-spin text-[#a91d26]" />
-        <p className="text-sm font-medium">Memuatkan rekod Koku Tahun 3...</p>
-      </div>
+      <>
+        <KehadiranTopRefreshOverlay
+          active={isKehadiranTab}
+          label={topLoadingLabel}
+          sublabel={topLoadingSublabel}
+        />
+        <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-500">
+          <Loader2 className="w-6 h-6 animate-spin text-[#a91d26]" />
+          <p className="text-sm font-medium">Memuatkan rekod Koku Tahun 3...</p>
+        </div>
+      </>
     );
   }
 
@@ -603,6 +643,12 @@ export default function KokuTahun3Page({
 
   return (
     <div className="space-y-5">
+      <KehadiranTopRefreshOverlay
+        active={isTopLoading}
+        label={topLoadingLabel}
+        sublabel={topLoadingSublabel}
+      />
+
       {/* Eyebrow & 2-Tab Navigation Strip (Kehadiran Murid | RPH & Laporan) */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -776,11 +822,17 @@ export default function KokuTahun3Page({
                 <button
                   type="button"
                   onClick={handleManualRefresh}
-                  disabled={refreshingAll || loadingUnit}
+                  disabled={refreshingAll || loadingUnit || loadingT3 || isAppRefreshing}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingAll || loadingUnit ? 'animate-spin' : ''}`} />
-                  <span>Refresh</span>
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      refreshingAll || loadingUnit || loadingT3 || isAppRefreshing
+                        ? 'animate-spin'
+                        : ''
+                    }`}
+                  />
+                  <span>{isRefreshingNow ? 'Menyegar...' : 'Refresh'}</span>
                 </button>
               </div>
             </div>

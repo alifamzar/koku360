@@ -213,3 +213,73 @@
 .k-progress-bar {
   animation: k-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
+
+@keyframes k-top-gradient-flow {
+  0% {
+    background-position: 100% 0%;
+  }
+  100% {
+    background-position: -100% 0%;
+  }
+}
+
+@keyframes k-top-glow-breathe {
+  0%, 100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.k-top-gradient-bar {
+  background: linear-gradient(
+    90deg,
+    #8e161e 0%,
+    #a91d26 22%,
+    #f2c14e 50%,
+    #d92d3a 76%,
+    #8e161e 100%
+  );
+  background-size: 200% 100%;
+  box-shadow: 0 2px 12px rgba(169, 29, 38, 0.32), 0 1px 6px rgba(242, 193, 78, 0.28);
+}
+
+.k-top-gradient-bar-active {
+  animation: k-top-gradient-flow 1.35s linear infinite;
+}
+
+.k-top-gradient-veil {
+  background: linear-gradient(
+    180deg,
+    rgba(169, 29, 38, 0.16) 0%,
+    rgba(242, 193, 78, 0.10) 42%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.k-top-gradient-veil-active {
+  animation: k-top-glow-breathe 2.2s ease-in-out infinite;
+}
+
+.k-top-pill-frame {
+  background: linear-gradient(
+    90deg,
+    rgba(169, 29, 38, 0.88) 0%,
+    rgba(242, 193, 78, 0.95) 50%,
+    rgba(169, 29, 38, 0.88) 100%
+  );
+  background-size: 200% 100%;
+}
+
+.k-top-pill-frame-active {
+  animation: k-top-gradient-flow 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .k-top-gradient-bar-active,
+  .k-top-gradient-veil-active,
+  .k-top-pill-frame-active {
+    animation: none;
+  }
+}

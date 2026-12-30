@@ -97,6 +97,7 @@ export default function App() {
   const [mode, setMode] = useState(() => (isLiveMode() ? 'connecting' : 'demo'));
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
   const [toast, setToast] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [waBannerDismissed, setWaBannerDismissed] = useState(false);
@@ -416,6 +417,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              setSidebarRefreshSeq((n) => n + 1);
               loadData(true);
               if (hasLoadedT3Ref.current || page === 'tahun3' || (page === 'tetapan' && adminUnlocked)) {
                 loadTahun3Data(true);
@@ -541,6 +543,8 @@ export default function App() {
                   db={db}
                   initialUnit={focusedUnit}
                   myUnits={myUnits}
+                  isAppRefreshing={refreshing}
+                  sidebarRefreshSeq={sidebarRefreshSeq}
                   onReload={loadData}
                   onNavigate={handleNavigate}
                   showToast={showToast}
@@ -561,6 +565,8 @@ export default function App() {
                   db={db}
                   t3Db={t3Db}
                   loadingT3={loadingT3}
+                  isAppRefreshing={refreshing}
+                  sidebarRefreshSeq={sidebarRefreshSeq}
                   myUnits={myUnits}
                   onReloadTahun3={loadTahun3Data}
                   onSaveAction={handleSaveAction}

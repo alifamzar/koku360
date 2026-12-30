@@ -29,6 +29,8 @@ import {
 import { fetchUnitAttendance } from '../services/api';
 import { exportAttendanceUnitPdf } from '../utils/pdfEngine';
 import { exportAttendanceExcel } from '../utils/exportExcel';
+import { ensureMinProgressDuration } from '../components/SaveProgressBanner';
+import KehadiranTopRefreshOverlay from '../components/KehadiranTopRefreshOverlay';
 
 const PAGE_SIZE = 50;
 
@@ -94,6 +96,8 @@ export default function KehadiranPage({
   db,
   initialUnit,
   myUnits = [],
+  isAppRefreshing = false,
+  sidebarRefreshSeq = 0,
   onReload,
   onNavigate,
   showToast,
@@ -109,10 +113,12 @@ export default function KehadiranPage({
 
   const [unitDetail, setUnitDetail] = useState(null);
   const [loadingUnit, setLoadingUnit] = useState(false);
+  const [loadingFresh, setLoadingFresh] = useState(false);
   const [unitError, setUnitError] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [exportingType, setExportingType] = useState('');
   const fetchSeqRef = useRef(0);
+  const prevSidebarRefreshSeqRef = useRef(sidebarRefreshSeq);
 
   useEffect(() => {
     if (initialUnit) {
@@ -141,10 +147,13 @@ export default function KehadiranPage({
   const loadUnitDetail = useCallback(
     async (unitName, fresh = false) => {
       const seq = ++fetchSeqRef.current;
+      const startedAt = Date.now();
       setLoadingUnit(true);
+      setLoadingFresh(Boolean(fresh));
       setUnitError('');
       try {
         const data = await fetchUnitAttendance(unitName, fresh, db);
+        if (fresh) await ensureMinProgressDuration(startedAt, 420);
         if (seq !== fetchSeqRef.current) return; // Abaikan respons lama jika guru cepat tukar unit lain
         setUnitDetail(data);
         const executed = (data?.sessions || [])
@@ -156,7 +165,10 @@ export default function KehadiranPage({
         if (seq !== fetchSeqRef.current) return;
         setUnitError(err?.message || 'Gagal memuatkan data kehadiran unit.');
       } finally {
-        if (seq === fetchSeqRef.current) setLoadingUnit(false);
+        if (seq === fetchSeqRef.current) {
+          setLoadingUnit(false);
+          setLoadingFresh(false);
+        }
       }
     },
     [db]
@@ -170,11 +182,20 @@ export default function KehadiranPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUnit]);
 
+  useEffect(() => {
+    if (sidebarRefreshSeq === prevSidebarRefreshSeqRef.current) return;
+    prevSidebarRefreshSeqRef.current = sidebarRefreshSeq;
+    loadUnitDetail(selectedUnit, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarRefreshSeq]);
+
   const handleManualRefresh = async () => {
+    const startedAt = Date.now();
     setRefreshingAll(true);
     try {
       await loadUnitDetail(selectedUnit, true);
       if (onReload) await onReload(true);
+      await ensureMinProgressDuration(startedAt, 450);
       showToast?.(`Data kehadiran ${selectedUnit} telah dikemas kini.`, 'success');
     } catch (err) {
       showToast?.(err?.message || 'Gagal mengemas kini data kehadiran.', 'error');
@@ -296,8 +317,22 @@ export default function KehadiranPage({
     }));
   }, [db.takwim, takwimCat, maxP]);
 
+  const isRefreshingNow = refreshingAll || isAppRefreshing || loadingFresh;
+  const isTopLoading = isRefreshingNow || loadingUnit;
+  const shortUnitLabel = UNIT_SHORT_BUTTON_LABEL[unitMeta.id] || selectedUnit;
+  const topLoadingLabel = isRefreshingNow
+    ? `Menyegar semula kehadiran ${shortUnitLabel}...`
+    : `Memuatkan rekod kehadiran ${shortUnitLabel}...`;
+  const topLoadingSublabel = isRefreshingNow ? 'Memuatkan data terkini' : 'Sila tunggu sebentar';
+
   return (
     <div className="space-y-5">
+      <KehadiranTopRefreshOverlay
+        active={isTopLoading}
+        label={topLoadingLabel}
+        sublabel={topLoadingSublabel}
+      />
+
       {/* Eyebrow & Clear 2-Tab Navigation Strip */}
       <div className="space-y-3">
         <div className="k-eyebrow">Pengurusan Mingguan</div>
@@ -444,11 +479,15 @@ export default function KehadiranPage({
             <button
               type="button"
               onClick={handleManualRefresh}
-              disabled={refreshingAll || loadingUnit}
+              disabled={refreshingAll || loadingUnit || isAppRefreshing}
               className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshingAll || loadingUnit ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  refreshingAll || loadingUnit || isAppRefreshing ? 'animate-spin' : ''
+                }`}
+              />
+              <span>{isRefreshingNow ? 'Menyegar...' : 'Refresh'}</span>
             </button>
           </div>
         </div>
