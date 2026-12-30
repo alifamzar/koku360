@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import { fetchBootstrap, fetchTahun3Bootstrap, isLiveMode, postAction } from './services/api';
 import {
-  getMyUnits,
   isAdminUnlocked,
   isPortalUnlocked,
   setAdminUnlocked,
@@ -116,7 +115,6 @@ export default function App() {
   const [adminUnlocked, setAdminUnlockedState] = useState(() => isAdminUnlocked());
   const [page, setPage] = useState(() => readPageFromHash());
   const [focusedUnit, setFocusedUnit] = useState('');
-  const [myUnits] = useState(() => getMyUnits());
   const [db, setDb] = useState(null);
   const [t3Db, setT3Db] = useState(null);
   const [loadingT3, setLoadingT3] = useState(false);
@@ -664,7 +662,6 @@ export default function App() {
                   <KehadiranPage
                     db={db}
                     initialUnit={focusedUnit}
-                    myUnits={myUnits}
                     isAppRefreshing={refreshing}
                     sidebarRefreshSeq={sidebarRefreshSeq}
                     onReload={loadData}
@@ -676,7 +673,6 @@ export default function App() {
                   <RphPage
                     db={db}
                     initialUnit={focusedUnit}
-                    myUnits={myUnits}
                     onSaveAction={handleSaveAction}
                     showToast={showToast}
                     onDirtyChange={handleDirtyChange}
@@ -689,7 +685,6 @@ export default function App() {
                     loadingT3={loadingT3}
                     isAppRefreshing={refreshing}
                     sidebarRefreshSeq={sidebarRefreshSeq}
-                    myUnits={myUnits}
                     onReloadTahun3={loadTahun3Data}
                     onSaveAction={handleSaveAction}
                     onNavigate={handleNavigate}
@@ -701,7 +696,6 @@ export default function App() {
                 {page === 'borang' && (
                   <BorangDigitalPage
                     db={db}
-                    myUnits={myUnits}
                     onSaveAction={handleSaveAction}
                     showToast={showToast}
                     onDirtyChange={handleDirtyChange}

@@ -66,7 +66,7 @@ export default function StatusUnitPage({ db, onOpenUnitAction }) {
         overallPct,
       };
     });
-  }, [db, selectedCat, minP]);
+  }, [db, selectedCat, minP, activeSesi]);
 
   const summary = useMemo(() => {
     const avgPct =

@@ -54,13 +54,13 @@ import {
 } from '../utils/pdfEngine';
 import { exportPenyertaanExcel } from '../utils/exportExcel';
 
-export default function BorangDigitalPage({ db, myUnits, onSaveAction, showToast, onDirtyChange }) {
+export default function BorangDigitalPage({ db, onSaveAction, showToast, onDirtyChange }) {
   const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState('pertandingan');
   const panelRef = useRef(null);
   const panelDirtyRef = useRef(false);
   const tetapan = db.tetapan || {};
-  const defaultUnit = myUnits[0] || UNITS[0].nama;
+  const defaultUnit = UNITS[0].nama;
 
   const handlePanelDirtyChange = useCallback(
     (dirty) => {
@@ -249,7 +249,6 @@ export default function BorangDigitalPage({ db, myUnits, onSaveAction, showToast
           <AjkMuridPanel
             db={db}
             tetapan={tetapan}
-            myUnits={myUnits}
             defaultUnit={defaultUnit}
             onSaveAction={onSaveAction}
             showToast={showToast}
@@ -2497,7 +2496,7 @@ function buildAjkRowsFromRecord(parsed = []) {
   });
 }
 
-function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, showToast, onDirtyChange }) {
+function AjkMuridPanel({ db, tetapan, defaultUnit, onSaveAction, showToast, onDirtyChange }) {
   const confirm = useConfirm();
   const [unit, setUnit] = useState(defaultUnit);
   const [disediakanOleh, setDisediakanOleh] = useState('');
@@ -2748,7 +2747,6 @@ function AjkMuridPanel({ db, tetapan, myUnits = [], defaultUnit, onSaveAction, s
               <optgroup key={cat.id} label={cat.label}>
                 {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                   <option key={u.id} value={u.nama}>
-                    {myUnits.includes(u.nama) ? '★ ' : ''}
                     {u.nama}
                   </option>
                 ))}

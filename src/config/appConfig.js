@@ -12,7 +12,6 @@ export const DEFAULT_GAS_URL =
   'https://script.google.com/macros/s/AKfycbzPiTx0IyKqQI8BMLXOMALd_2j8OMot6K_cGrls4v3XqOOc5U-5V1B-16ButeqcHI7uuw/exec';
 
 const STORAGE_GAS_URL_KEY = 'koku360_gas_url_v1';
-const STORAGE_MY_UNITS_KEY = 'koku360_my_units_v1';
 const STORAGE_GB_SIGN_KEY = 'koku360_gb_signature_v1';
 const SESSION_UNLOCK_KEY = 'koku360_access_unlocked_v1';
 const SESSION_ADMIN_UNLOCK_KEY = 'koku360_admin_unlocked_v1';
@@ -122,16 +121,6 @@ export function setGasUrl(url) {
   const clean = String(url || '').trim();
   if (!clean) safeLocalRemove(STORAGE_GAS_URL_KEY);
   else safeLocalSet(STORAGE_GAS_URL_KEY, clean);
-}
-
-export function getMyUnits() {
-  try {
-    const raw = safeLocalGet(STORAGE_MY_UNITS_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 }
 
 export function getGbSignatureDataUrl() {

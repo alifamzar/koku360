@@ -58,6 +58,17 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
       .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [students, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
 
+  const genderCounts = useMemo(() => {
+    let lelaki = 0;
+    let perempuan = 0;
+    filtered.forEach((m) => {
+      const j = String(m.Jantina || '').toUpperCase();
+      if (j === 'L') lelaki++;
+      else if (j === 'P') perempuan++;
+    });
+    return { lelaki, perempuan };
+  }, [filtered]);
+
   useEffect(() => {
     setPageIdx(1);
   }, [viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
@@ -107,8 +118,7 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
                   {filtered.length}
                 </span>
                 <span className="text-xs text-slate-400 tabular-nums ml-1">
-                  L: {filtered.filter((m) => String(m.Jantina || '').toUpperCase() === 'L').length} · P:{' '}
-                  {filtered.filter((m) => String(m.Jantina || '').toUpperCase() === 'P').length}
+                  L: {genderCounts.lelaki} · P: {genderCounts.perempuan}
                 </span>
               </div>
 

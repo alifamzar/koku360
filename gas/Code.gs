@@ -11,9 +11,11 @@
  * 1. Cipta 1 fail Google Sheets baharu (cth: "KOKU360_SKSJ_2027").
  * 2. Buka Extensions > Apps Script, tampal keseluruhan kod ini ke Code.gs.
  * 3. Pilih fungsi "setupDatabase" di bar atas & klik RUN (sekali sahaja).
- * 4. Klik Deploy > New deployment > Web app:
+ * 4. Klik Deploy > New deployment > Web app (kali pertama):
  *      - Execute as: Me
  *      - Who has access: Anyone
+ *    (Untuk kemas kini seterusnya tanpa tukar URL: Deploy > Manage deployments >
+ *     ikon pensel Edit > Version: New version > Deploy)
  * 5. Salin Web App URL (/exec) dan masukkan ke dalam Tetapan Koku360
  *    (atau fail src/config/appConfig.js sebelum push ke GitHub Pages).
  * ============================================================================
@@ -29,8 +31,8 @@ var T3_MAX_STUDENTS = 50;
 var T3_TEACHER_START_ROW = 60;
 var DEFAULT_PORTAL_PASSCODE = '8212';
 var DEFAULT_ADMIN_PASSCODE = 'admin8212';
-var AUTH_MAX_ATTEMPTS = 6;
-var AUTH_LOCK_SECONDS = 300; // 5 minit had cubaan salah (anti brute-force)
+var AUTH_MAX_ATTEMPTS = 15;
+var AUTH_LOCK_SECONDS = 120; // 2 minit had cubaan salah untuk Admin sahaja
 var SENSITIVE_TETAPAN_KEYS = { admin_passcode: true, portal_passcode: true };
 
 // Pemetaan nama rasmi unit -> nama tab dalam Google Sheets Kehadiran (gas/KehadiranSheet.gs)
@@ -223,20 +225,13 @@ function doPost(e) {
   var action = payload.action;
   var ssAuth = SpreadsheetApp.getActiveSpreadsheet();
 
-  // 1. Semakan kata laluan Guru (dengan had cubaan anti brute-force)
+  // 1. Semakan kata laluan Guru (tiada sekatan kunci global supaya guru sentiasa mudah masuk)
   if (action === 'verifyPortalPasscode') {
-    var portalLockMsg = checkAuthRateLimit_('portal');
-    if (portalLockMsg) return jsonResponse_({ ok: false, valid: false, error: portalLockMsg });
     var submittedPortalPin = String(payload.passcode || payload.portalPasscode || '').trim();
     var validPortal =
       submittedPortalPin !== '' &&
       (verifyStoredPasscode_(ssAuth, 'portal', submittedPortalPin) ||
         verifyStoredPasscode_(ssAuth, 'admin', submittedPortalPin));
-    if (validPortal) {
-      clearAuthFailures_('portal');
-    } else {
-      recordAuthFailure_('portal');
-    }
     return jsonResponse_({ ok: true, valid: validPortal });
   }
 
@@ -1512,11 +1507,12 @@ function saveDataUrlToDrive_(folder, dataUrl, fileName) {
   var blob = Utilities.newBlob(bytes, mimeType, fileName);
   var file = folder.createFile(blob);
   try {
-    // Hadkan capaian dalam domain sekolah/MOE sahaja (elak pendedahan awam foto murid)
-    file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   } catch (e) {
-    // Jika akaun peribadi Gmail (tiada domain Workspace), kekalkan capaian peribadi;
-    // portal web masih boleh memuat imej dengan selamat melalui proksi sah resolveDriveImages.
+    // Jika polisi domain MOE hadkan sharing awam, cuba capaian dalaman domain MOE
+    try {
+      file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (e2) {}
   }
   return file.getUrl();
 }
@@ -1730,7 +1726,7 @@ function checkAuthRateLimit_(role) {
   try {
     var count = Number(CacheService.getScriptCache().get('koku360_auth_fail_' + role) || 0);
     if (count >= AUTH_MAX_ATTEMPTS) {
-      return 'Terlalu banyak cubaan kata laluan salah. Sila tunggu 5 minit sebelum mencuba semula.';
+      return 'Terlalu banyak cubaan kata laluan salah. Sila tunggu 2 minit sebelum mencuba semula.';
     }
   } catch (e) {}
   return '';

@@ -241,6 +241,17 @@ export default function TetapanPage({
       .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [students, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
 
+  const genderCounts = useMemo(() => {
+    let lelaki = 0;
+    let perempuan = 0;
+    filteredStudents.forEach((m) => {
+      const j = String(m.Jantina || '').toUpperCase();
+      if (j === 'L') lelaki++;
+      else if (j === 'P') perempuan++;
+    });
+    return { lelaki, perempuan };
+  }, [filteredStudents]);
+
   useEffect(() => {
     setStudentPage(1);
   }, [studentCohort, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
@@ -892,8 +903,7 @@ export default function TetapanPage({
                   {filteredStudents.length}
                 </span>
                 <span className="text-xs text-slate-400 tabular-nums ml-1">
-                  L: {filteredStudents.filter((m) => m.Jantina === 'L').length} · P:{' '}
-                  {filteredStudents.filter((m) => m.Jantina === 'P').length}
+                  L: {genderCounts.lelaki} · P: {genderCounts.perempuan}
                 </span>
               </div>
 
@@ -1676,6 +1686,9 @@ export default function TetapanPage({
       {/* Add/Edit Student Modal (Admin Only) */}
       {showAddModal && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={studentForm.idMurid ? 'Kemaskini Maklumat Murid' : 'Tambah Murid Baharu'}
           className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
           onClick={() => !savingStudent && setShowAddModal(false)}
         >

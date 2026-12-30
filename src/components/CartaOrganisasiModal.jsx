@@ -256,6 +256,9 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Carta Organisasi ${record.Unit}`}
       className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5"
       onClick={onClose}
     >

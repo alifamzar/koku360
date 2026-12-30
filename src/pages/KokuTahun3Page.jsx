@@ -12,9 +12,7 @@ import {
   RefreshCw,
   Search,
   Settings,
-  Shield,
   Trash2,
-  Trophy,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -36,6 +34,12 @@ import {
   exportRphSinglePdf,
 } from '../utils/pdfEngine';
 import { exportAttendanceExcel } from '../utils/exportExcel';
+import {
+  UNIT_SHORT_BUTTON_LABEL,
+  getCategoryVisual,
+  normalizeMasa,
+  shortDateDDMM,
+} from '../utils/unitUiHelpers';
 import { useConfirm } from '../components/ConfirmDialog';
 import {
   SaveActionHint,
@@ -48,68 +52,6 @@ import KehadiranTopRefreshOverlay from '../components/KehadiranTopRefreshOverlay
 
 const DEFAULT_MASA = MASA_PRESETS_TAHUN3[0];
 const T3_PDF_OPTIONS = { cohortLabel: 'Kokurikulum Tahun 3', filePrefix: 'T3' };
-
-const UNIT_SHORT_BUTTON_LABEL = {
-  BSMM: 'BSMM',
-  PENGAKAP: 'Pengakap',
-  TKRS: 'TKRS',
-  PPIM: 'PPIM',
-  PPT: 'PPT',
-  BM: 'BM',
-  BI: 'BI',
-  PAI: 'PAI',
-  STEM: 'STEM',
-  KPJ: 'KPJ',
-  OLAHRAGA: 'Olahraga',
-  BOLASEPAK: 'Bola Sepak',
-  BOLAJARING: 'Bola Jaring',
-  BADMINTON: 'Badminton',
-  CATUR: 'Catur',
-};
-
-function normalizeMasa(val) {
-  const clean = String(val || '').trim();
-  if (!clean || clean === '12.30 Tengah Hari - 3.00 Petang') return DEFAULT_MASA;
-  return clean;
-}
-
-function getCategoryVisual(kategori) {
-  if (kategori === 'Unit Beruniform') {
-    return {
-      icon: Shield,
-      tile: 'bg-indigo-50 text-indigo-700 border-indigo-100',
-      badge: 'bg-indigo-50 text-indigo-700',
-      activeBtn: 'bg-indigo-700 border-indigo-700 text-white shadow-xs',
-      idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60',
-      catDot: 'bg-indigo-600',
-    };
-  }
-  if (kategori === 'Kelab & Persatuan') {
-    return {
-      icon: BookOpen,
-      tile: 'bg-blue-50 text-blue-700 border-blue-100',
-      badge: 'bg-blue-50 text-blue-700',
-      activeBtn: 'bg-blue-700 border-blue-700 text-white shadow-xs',
-      idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60',
-      catDot: 'bg-blue-600',
-    };
-  }
-  return {
-    icon: Trophy,
-    tile: 'bg-[#fdf2f3] text-[#a91d26] border-[#f5cfd3]',
-    badge: 'bg-[#fdf2f3] text-[#a91d26]',
-    activeBtn: 'bg-[#a91d26] border-[#a91d26] text-white shadow-xs',
-    idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-[#e8b4b8] hover:bg-[#fdf2f3]/70',
-    catDot: 'bg-[#a91d26]',
-  };
-}
-
-function shortDateDDMM(isoDate) {
-  if (!isoDate) return '';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return '';
-  return `${parts[2]}/${parts[1]}`;
-}
 
 function hasAnyTakwimDates(takwimObj) {
   if (!takwimObj) return false;
@@ -124,7 +66,6 @@ export default function KokuTahun3Page({
   loadingT3,
   isAppRefreshing = false,
   sidebarRefreshSeq = 0,
-  myUnits = [],
   onReloadTahun3,
   onSaveAction,
   onNavigate,
@@ -137,8 +78,7 @@ export default function KokuTahun3Page({
   const maxP = Math.min(15, Math.max(minP, Number(tetapan.max_perjumpaan || 15)));
   const defaultPkKoku = tetapan.pk_koku || SCHOOL_INFO.pkKoku;
 
-  const defaultUnit =
-    (myUnits || []).find((u) => UNITS_TAHUN3.some((item) => item.nama === u)) || UNITS_TAHUN3[0].nama;
+  const defaultUnit = UNITS_TAHUN3[0].nama;
   const [activeTab, setActiveTab] = useState('kehadiran'); // 'kehadiran' | 'rph'
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit);
 
@@ -418,7 +358,7 @@ export default function KokuTahun3Page({
 
       setRphForm({
         tarikh: existingRph.Tarikh || fallbackDate,
-        masa: normalizeMasa(existingRph.Masa || linkedRphAttendance?.Masa),
+        masa: normalizeMasa(existingRph.Masa || linkedRphAttendance?.Masa, DEFAULT_MASA),
         tempat: existingRph.Tempat || linkedRphAttendance?.Tempat || '',
         kehadiranAhli: attendanceIsNewer
           ? attendanceAhli
@@ -437,7 +377,7 @@ export default function KokuTahun3Page({
     } else {
       setRphForm({
         tarikh: fallbackDate,
-        masa: normalizeMasa(linkedRphAttendance?.Masa),
+        masa: normalizeMasa(linkedRphAttendance?.Masa, DEFAULT_MASA),
         tempat: linkedRphAttendance?.Tempat || '',
         kehadiranAhli: attendanceAhli,
         kehadiranGuru: attendanceGuru,
@@ -886,7 +826,6 @@ export default function KokuTahun3Page({
                       <optgroup key={cat.id} label={cat.label}>
                         {UNITS_TAHUN3.filter((u) => u.kategori === cat.id).map((u) => (
                           <option key={u.id} value={u.nama}>
-                            {myUnits.includes(u.nama) ? '★ ' : ''}
                             {u.nama}
                           </option>
                         ))}
@@ -1437,7 +1376,6 @@ export default function KokuTahun3Page({
                       <optgroup key={cat.id} label={cat.label}>
                         {UNITS_TAHUN3.filter((u) => u.kategori === cat.id).map((u) => (
                           <option key={u.id} value={u.nama}>
-                            {myUnits.includes(u.nama) ? '★ ' : ''}
                             {u.nama}
                           </option>
                         ))}

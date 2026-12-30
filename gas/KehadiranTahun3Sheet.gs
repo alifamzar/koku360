@@ -537,7 +537,7 @@ function buildTakwimSheet_(ss) {
 }
 
 /* ============================================================================
- * PEMBINA SETIAP TAB UNIT TAHUN 3 (16 UNIT · 20 KOLUM A..T · MAKS 50 MURID)
+ * PEMBINA SETIAP TAB UNIT TAHUN 3 (15 UNIT TANPA KELAB KERJAYA · MAKS 50 MURID)
  * ============================================================================ */
 
 function buildUnitSheet_(ss, unit) {

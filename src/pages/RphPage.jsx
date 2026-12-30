@@ -1,11 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
   Download,
   FileStack,
-  Shield,
   Trash2,
-  Trophy,
 } from 'lucide-react';
 import {
   CATEGORIES,
@@ -18,6 +15,7 @@ import {
   getUnitMeta,
 } from '../data/sksjData';
 import { exportRphCompilationPdf, exportRphSinglePdf } from '../utils/pdfEngine';
+import { getCategoryVisual, normalizeMasa } from '../utils/unitUiHelpers';
 import { useConfirm } from '../components/ConfirmDialog';
 import {
   SaveActionHint,
@@ -29,24 +27,8 @@ import {
 
 const DEFAULT_MASA = MASA_PRESETS[0];
 
-function normalizeMasa(val) {
-  const clean = String(val || '').trim();
-  if (!clean || clean === '12.30 Tengah Hari - 3.00 Petang') return DEFAULT_MASA;
-  return clean;
-}
-
-function getCategoryVisual(kategori) {
-  if (kategori === 'Unit Beruniform') {
-    return { icon: Shield, tile: 'bg-indigo-50 text-indigo-700 border-indigo-100' };
-  }
-  if (kategori === 'Kelab & Persatuan') {
-    return { icon: BookOpen, tile: 'bg-blue-50 text-blue-700 border-blue-100' };
-  }
-  return { icon: Trophy, tile: 'bg-[#fdf2f3] text-[#a91d26] border-[#f5cfd3]' };
-}
-
-export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showToast, onDirtyChange }) {
-  const defaultUnit = initialUnit || myUnits[0] || UNITS[0].nama;
+export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDirtyChange }) {
+  const defaultUnit = initialUnit || UNITS[0].nama;
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit);
   const [perjumpaan, setPerjumpaan] = useState(1);
   const [saving, setSaving] = useState(false);
@@ -133,7 +115,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
 
       setForm({
         tarikh: existingRph.Tarikh || linkedAttendance?.Tarikh || getTodayLocalIso(),
-        masa: normalizeMasa(existingRph.Masa || linkedAttendance?.Masa),
+        masa: normalizeMasa(existingRph.Masa || linkedAttendance?.Masa, DEFAULT_MASA),
         tempat: existingRph.Tempat || linkedAttendance?.Tempat || '',
         kehadiranAhli: attendanceIsNewer
           ? attendanceAhli
@@ -152,7 +134,7 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
     } else {
       setForm({
         tarikh: linkedAttendance?.Tarikh || getTodayLocalIso(),
-        masa: normalizeMasa(linkedAttendance?.Masa),
+        masa: normalizeMasa(linkedAttendance?.Masa, DEFAULT_MASA),
         tempat: linkedAttendance?.Tempat || '',
         kehadiranAhli: attendanceAhli,
         kehadiranGuru: attendanceGuru,
@@ -394,7 +376,6 @@ export default function RphPage({ db, initialUnit, myUnits, onSaveAction, showTo
                     <optgroup key={cat.id} label={cat.label}>
                       {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                         <option key={u.id} value={u.nama}>
-                          {myUnits.includes(u.nama) ? '★ ' : ''}
                           {u.nama}
                         </option>
                       ))}

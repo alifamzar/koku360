@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  BookOpen,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
@@ -14,9 +13,7 @@ import {
   RefreshCw,
   Search,
   Settings,
-  Shield,
   Table2,
-  Trophy,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -29,80 +26,26 @@ import {
 import { fetchUnitAttendance } from '../services/api';
 import { exportAttendanceUnitPdf } from '../utils/pdfEngine';
 import { exportAttendanceExcel } from '../utils/exportExcel';
+import {
+  UNIT_SHORT_BUTTON_LABEL,
+  getCategoryVisual,
+  shortDateDDMM,
+} from '../utils/unitUiHelpers';
 import { ensureMinProgressDuration } from '../components/SaveProgressBanner';
 import KehadiranTopRefreshOverlay from '../components/KehadiranTopRefreshOverlay';
 
 const PAGE_SIZE = 50;
 
-// Label ringkas khas untuk 16 butang pantas unit kokurikulum
-const UNIT_SHORT_BUTTON_LABEL = {
-  BSMM: 'BSMM',
-  PENGAKAP: 'Pengakap',
-  TKRS: 'TKRS',
-  PPIM: 'PPIM',
-  PPT: 'PPT',
-  BM: 'BM',
-  BI: 'BI',
-  PAI: 'PAI',
-  STEM: 'STEM',
-  KPJ: 'KPJ',
-  KERJAYA: 'Kerjaya',
-  OLAHRAGA: 'Olahraga',
-  BOLASEPAK: 'Bola Sepak',
-  BOLAJARING: 'Bola Jaring',
-  BADMINTON: 'Badminton',
-  CATUR: 'Catur',
-};
-
-function getCategoryVisual(kategori) {
-  if (kategori === 'Unit Beruniform') {
-    return {
-      icon: Shield,
-      tile: 'bg-indigo-50 text-indigo-700 border-indigo-100',
-      badge: 'bg-indigo-50 text-indigo-700',
-      activeBtn: 'bg-indigo-700 border-indigo-700 text-white shadow-xs',
-      idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60',
-      catDot: 'bg-indigo-600',
-    };
-  }
-  if (kategori === 'Kelab & Persatuan') {
-    return {
-      icon: BookOpen,
-      tile: 'bg-blue-50 text-blue-700 border-blue-100',
-      badge: 'bg-blue-50 text-blue-700',
-      activeBtn: 'bg-blue-700 border-blue-700 text-white shadow-xs',
-      idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60',
-      catDot: 'bg-blue-600',
-    };
-  }
-  return {
-    icon: Trophy,
-    tile: 'bg-[#fdf2f3] text-[#a91d26] border-[#f5cfd3]',
-    badge: 'bg-[#fdf2f3] text-[#a91d26]',
-    activeBtn: 'bg-[#a91d26] border-[#a91d26] text-white shadow-xs',
-    idleBtn: 'bg-white border-slate-200 text-slate-700 hover:border-[#e8b4b8] hover:bg-[#fdf2f3]/70',
-    catDot: 'bg-[#a91d26]',
-  };
-}
-
-function shortDateDDMM(isoDate) {
-  if (!isoDate) return '';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return '';
-  return `${parts[2]}/${parts[1]}`;
-}
-
 export default function KehadiranPage({
   db,
   initialUnit,
-  myUnits = [],
   isAppRefreshing = false,
   sidebarRefreshSeq = 0,
   onReload,
   onNavigate,
   showToast,
 }) {
-  const defaultUnit = initialUnit || myUnits[0] || UNITS[0].nama;
+  const defaultUnit = initialUnit || UNITS[0].nama;
   const [selectedUnit, setSelectedUnit] = useState(defaultUnit);
   const [activeView, setActiveView] = useState('rekod'); // 'rekod' | 'takwim'
   const [tableMode, setTableMode] = useState('sesi'); // 'sesi' | 'matriks'
@@ -462,7 +405,6 @@ export default function KehadiranPage({
                   <optgroup key={cat.id} label={cat.label}>
                     {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
                       <option key={u.id} value={u.nama}>
-                        {myUnits.includes(u.nama) ? '★ ' : ''}
                         {u.nama}
                       </option>
                     ))}
