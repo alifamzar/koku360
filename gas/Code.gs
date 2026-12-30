@@ -2,7 +2,8 @@
  * ============================================================================
  * KOKU360 · UNIT KOKURIKULUM SK SUBANG JAYA — GOOGLE APPS SCRIPT BACKEND
  * ============================================================================
- * Senibina: 1 Fail Google Spreadsheet Induk (10 Tab) + Drive Auto-Arkib
+ * Senibina: 1 Fail Google Spreadsheet Induk (12 Tab: 10 Tahap 2 + 2 Tahun 3)
+ *           + Google Sheets Kehadiran Tahap 2 & Tahun 3 + Drive Auto-Arkib
  * Kestabilan: LockService (anti race-condition), CacheService (bacaan pantas),
  *             Batch Read/Write (stabil untuk 20+ guru serentak).
  *
@@ -21,6 +22,10 @@
 var CACHE_TTL = 180; // 3 minit cache untuk bacaan ringan
 var UNIT_ATT_CACHE_TTL = 60; // 1 minit cache bacaan matriks per-unit
 var CACHE_MAX_CHUNKS = 16; // Had keselamatan cache (~1.44 MB)
+var T2_MAX_STUDENTS = 130;
+var T2_TEACHER_START_ROW = 140;
+var T3_MAX_STUDENTS = 50;
+var T3_TEACHER_START_ROW = 60;
 var DEFAULT_PORTAL_PASSCODE = '8212';
 var DEFAULT_ADMIN_PASSCODE = 'admin8212';
 var SENSITIVE_TETAPAN_KEYS = { admin_passcode: true, portal_passcode: true };
@@ -90,11 +95,21 @@ var SCHEMA = {
   AJK_Murid: [
     'ID', 'Unit', 'Kategori', 'Sesi', 'Senarai_AJK_JSON',
     'Disediakan_Oleh', 'Kemaskini', 'Status'
+  ],
+  Murid_T3: [
+    'ID_Murid', 'Nama', 'Kelas', 'Tahun', 'Jantina',
+    'Unit_Beruniform', 'Kelab_Persatuan', 'Sukan_Permainan', 'Status'
+  ],
+  RPH_T3: [
+    'RPH_ID', 'Unit', 'Kategori', 'Perjumpaan', 'Tarikh', 'Hari', 'Masa',
+    'Tempat', 'Kehadiran_Ahli', 'Kehadiran_Guru', 'Tajuk', 'Objektif',
+    'Aktiviti', 'PIKEBM', 'Refleksi', 'Disediakan_Oleh', 'Disahkan_Oleh',
+    'Kemaskini', 'Status'
   ]
 };
 
 /**
- * FUNGSI SEKALI KLIK: Cipta kesemua 10 tab Google Sheets lengkap dengan header & tetapan SKSJ.
+ * FUNGSI SEKALI KLIK: Cipta kesemua 12 tab Google Sheets lengkap dengan header & tetapan SKSJ.
  */
 function setupDatabase() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -135,6 +150,8 @@ function setupDatabase() {
       ['arkib_folder_id', '', 'ID Folder Google Drive Arkib Laporan PK Koku (auto cipta jika kosong)'],
       ['kehadiran_sheet_url', '', 'Pautan Google Sheets Kehadiran Asing (Mod Hybrid)'],
       ['kehadiran_sheet_id', '', 'ID Google Sheets Kehadiran Asing (auto-ekstrak daripada URL)'],
+      ['kehadiran_t3_sheet_url', '', 'Pautan Google Sheets Kehadiran Koku Tahun 3 (Mod Hybrid · Maks 50 Murid/Unit)'],
+      ['kehadiran_t3_sheet_id', '', 'ID Google Sheets Kehadiran Koku Tahun 3 (auto-ekstrak daripada URL)'],
       ['gb_signature_dataurl', '', 'Imej PNG tandatangan digital Guru Besar untuk E-Sijil (disegerak semua peranti)'],
       ['makluman_json', JSON.stringify([
         'Kemaskini Kehadiran Murid & Guru pada setiap hari perjumpaan kokurikulum (sasaran min 12, maks 15 perjumpaan).',
@@ -154,7 +171,7 @@ function setupDatabase() {
 
   clearAllCaches_();
   SpreadsheetApp.flush();
-  return 'Berjaya! Kesemua 10 tab Koku360 SKSJ telah sedia digunakan.';
+  return 'Berjaya! Kesemua 12 tab Koku360 SKSJ (termasuk Murid_T3 & RPH_T3) telah sedia digunakan.';
 }
 
 /**
@@ -205,6 +222,43 @@ function doGet(e) {
       return jsonResponse_({ ok: true, info: info });
     }
 
+    if (action === 'tahun3Bootstrap') {
+      var noCacheT3 = e && e.parameter && e.parameter.fresh === '1';
+      if (!noCacheT3) {
+        var cachedT3 = getChunkedCache_('koku360_t3_bootstrap');
+        if (cachedT3) {
+          return jsonResponse_({ ok: true, cached: true, data: cachedT3 });
+        }
+      }
+      var t3Data = loadTahun3BootstrapData_();
+      setChunkedCache_('koku360_t3_bootstrap', t3Data, CACHE_TTL);
+      return jsonResponse_({ ok: true, cached: false, data: t3Data });
+    }
+
+    if (action === 'tahun3UnitAttendance') {
+      var t3UnitName = String((e && e.parameter && e.parameter.unit) || '').trim();
+      if (!t3UnitName) {
+        return jsonResponse_({ ok: false, error: 'Parameter unit diperlukan.' });
+      }
+      var freshT3Unit = e && e.parameter && e.parameter.fresh === '1';
+      var t3CacheKey = 'koku360_t3_uatt_' + slug_(t3UnitName);
+      if (!freshT3Unit) {
+        var cachedT3Unit = getChunkedCache_(t3CacheKey);
+        if (cachedT3Unit) {
+          return jsonResponse_({ ok: true, cached: true, data: cachedT3Unit });
+        }
+      }
+      var t3UnitData = loadTahun3UnitAttendanceDetail_(t3UnitName);
+      setChunkedCache_(t3CacheKey, t3UnitData, UNIT_ATT_CACHE_TTL);
+      return jsonResponse_({ ok: true, cached: false, data: t3UnitData });
+    }
+
+    if (action === 'testTahun3Sheet') {
+      var targetT3Url = String((e && e.parameter && e.parameter.url) || '').trim();
+      var t3Info = testExternalKehadiranSheet_(targetT3Url, true);
+      return jsonResponse_({ ok: true, info: t3Info });
+    }
+
     return jsonResponse_({ ok: false, error: 'Tindakan GET tidak dikenali: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message || String(err) });
@@ -252,6 +306,9 @@ function doPost(e) {
     saveMurid: true,
     deleteMurid: true,
     importMuridBulk: true,
+    saveMuridTahun3: true,
+    deleteMuridTahun3: true,
+    importMuridTahun3Bulk: true,
     saveTetapan: true,
     changeAdminPasscode: true
   };
@@ -294,6 +351,13 @@ function doPost(e) {
       case 'deleteRph':
         result = handleSoftDelete_('RPH', 'RPH_ID', payload.id);
         break;
+      case 'saveRphTahun3':
+        result = handleSaveRphTahun3_(payload.data);
+        break;
+      case 'deleteRphTahun3':
+        ensureSchemaTab_(SpreadsheetApp.getActiveSpreadsheet(), 'RPH_T3');
+        result = handleSoftDelete_('RPH_T3', 'RPH_ID', payload.id);
+        break;
       case 'saveLaporanAktiviti':
         result = handleSaveLaporanAktiviti_(payload.data);
         break;
@@ -335,6 +399,15 @@ function doPost(e) {
         break;
       case 'importMuridBulk':
         result = handleImportMuridBulk_(payload.rows || []);
+        break;
+      case 'saveMuridTahun3':
+        result = handleSaveMuridTahun3_(payload.data);
+        break;
+      case 'deleteMuridTahun3':
+        result = handleDeleteMuridTahun3_(payload.id);
+        break;
+      case 'importMuridTahun3Bulk':
+        result = handleImportMuridTahun3Bulk_(payload.rows || []);
         break;
       case 'saveTetapan':
         result = handleSaveTetapan_(payload.data);
@@ -437,10 +510,108 @@ function isActive_(row) {
   return String(row.Status || 'ACTIVE').toUpperCase() !== 'DELETED';
 }
 
+function ensureSchemaTab_(ss, sheetName) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+  var headers = SCHEMA[sheetName];
+  if (headers && sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length)
+      .setBackground('#0B2246')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold')
+      .setHorizontalAlignment('left');
+    sheet.setFrozenRows(1);
+    sheet.autoResizeColumns(1, Math.min(headers.length, 12));
+  }
+  return sheet;
+}
+
 function ensureTabsExist_(ss) {
   if (!ss.getSheetByName('Tetapan') || !ss.getSheetByName('RPH')) {
     setupDatabase();
   }
+}
+
+function hasAnyTakwimDates_(takwimObj) {
+  if (!takwimObj) return false;
+  var cats = ['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'];
+  for (var i = 0; i < cats.length; i++) {
+    var list = takwimObj[cats[i]] || [];
+    for (var j = 0; j < list.length; j++) {
+      if (list[j] && String(list[j].tarikh || '').trim()) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Muatan data Koku Tahun 3 secara on-demand (Murid_T3, RPH_T3 + RINGKASAN_SESI Sheets T3).
+ */
+function loadTahun3BootstrapData_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureTabsExist_(ss);
+  var muridT3Sheet = ensureSchemaTab_(ss, 'Murid_T3');
+  var rphT3Sheet = ensureSchemaTab_(ss, 'RPH_T3');
+
+  var minP = getMinPerjumpaan_(ss);
+  var extT3Id = extractSpreadsheetId_(
+    getStoredTetapanValue_(ss, 'kehadiran_t3_sheet_id', '') ||
+    getStoredTetapanValue_(ss, 'kehadiran_t3_sheet_url', '')
+  );
+  var extT2Id = extractSpreadsheetId_(
+    getStoredTetapanValue_(ss, 'kehadiran_sheet_id', '') ||
+    getStoredTetapanValue_(ss, 'kehadiran_sheet_url', '')
+  );
+
+  var murid = readObjects_(muridT3Sheet).filter(isActive_);
+  var rph = readObjects_(rphT3Sheet).filter(isActive_);
+  var kehadiranSesi = [];
+  var takwim = { 'Unit Beruniform': [], 'Kelab & Persatuan': [], 'Sukan & Permainan': [] };
+  var kehadiranMeta = {
+    source: 'unlinked',
+    connected: false,
+    sheetId: extT3Id,
+    sheetUrl: extT3Id ? ('https://docs.google.com/spreadsheets/d/' + extT3Id + '/edit') : '',
+    unitLinks: {},
+    error: ''
+  };
+
+  if (extT3Id) {
+    try {
+      var extSummary = loadExternalAttendanceSummary_(extT3Id, minP);
+      kehadiranSesi = extSummary.sessions;
+      takwim = extSummary.takwim;
+      kehadiranMeta = {
+        source: 'external_sheet',
+        connected: true,
+        sheetId: extT3Id,
+        sheetUrl: extSummary.sheetUrl,
+        sheetName: extSummary.sheetName,
+        unitLinks: extSummary.unitLinks,
+        error: ''
+      };
+    } catch (extErr) {
+      kehadiranMeta.error = extErr.message || String(extErr);
+    }
+  }
+
+  // Tarikh perjumpaan Tahun 3 sama dengan Tahun 4/5/6 — jatuh balik baca Takwim Tahap 2 jika Takwim T3 masih kosong
+  if (!hasAnyTakwimDates_(takwim) && extT2Id) {
+    try {
+      takwim = loadExternalTakwim_(SpreadsheetApp.openById(extT2Id));
+    } catch (tkErr) {}
+  }
+
+  return {
+    murid: murid,
+    kehadiranSesi: kehadiranSesi,
+    kehadiranMeta: kehadiranMeta,
+    takwim: takwim,
+    rph: rph
+  };
 }
 
 /* ============================================================================
@@ -596,6 +767,41 @@ function handleSaveRph_(data) {
   };
 
   upsertRow_(sheet, 'RPH', 'RPH_ID', rowObj);
+  return { rphId: rphId };
+}
+
+function handleSaveRphTahun3_(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ensureSchemaTab_(ss, 'RPH_T3');
+  var perjumpaan = Number(data.perjumpaan);
+  if (perjumpaan < 1 || perjumpaan > 15) {
+    throw new Error('Perjumpaan RPH Tahun 3 mesti antara 1 hingga 15.');
+  }
+
+  var rphId = data.rphId || ('T3_' + slug_(data.unit) + '_P' + perjumpaan);
+  var rowObj = {
+    RPH_ID: rphId,
+    Unit: data.unit,
+    Kategori: data.kategori || '',
+    Perjumpaan: perjumpaan,
+    Tarikh: data.tarikh || '',
+    Hari: data.hari || '',
+    Masa: data.masa || '',
+    Tempat: data.tempat || '',
+    Kehadiran_Ahli: data.kehadiranAhli || '',
+    Kehadiran_Guru: data.kehadiranGuru || '',
+    Tajuk: data.tajuk || '',
+    Objektif: data.objektif || '',
+    Aktiviti: data.aktiviti || '',
+    PIKEBM: data.pikebm || 'DILAKSANAKAN',
+    Refleksi: data.refleksi || '',
+    Disediakan_Oleh: data.disediakanOleh || '',
+    Disahkan_Oleh: data.disahkanOleh || 'ENCIK UMAR DANI BIN AHMAD',
+    Kemaskini: new Date().toISOString(),
+    Status: 'ACTIVE'
+  };
+
+  upsertRow_(sheet, 'RPH_T3', 'RPH_ID', rowObj);
   return { rphId: rphId };
 }
 
@@ -858,6 +1064,84 @@ function handleImportMuridBulk_(rows) {
   return { imported: toAppend.length };
 }
 
+function handleSaveMuridTahun3_(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ensureSchemaTab_(ss, 'Murid_T3');
+  var id = data.idMurid || ('M3_' + Date.now().toString().slice(-6));
+
+  var prevUnits = [];
+  if (data.idMurid && sheet.getLastRow() > 1) {
+    var existingRows = readObjects_(sheet);
+    for (var i = 0; i < existingRows.length; i++) {
+      if (String(existingRows[i].ID_Murid) === String(id)) {
+        [existingRows[i].Unit_Beruniform, existingRows[i].Kelab_Persatuan, existingRows[i].Sukan_Permainan].forEach(function (u) {
+          if (u) prevUnits.push(String(u).trim());
+        });
+        break;
+      }
+    }
+  }
+
+  var rowObj = {
+    ID_Murid: id,
+    Nama: String(data.nama || '').trim().toUpperCase(),
+    Kelas: String(data.kelas || '').trim(),
+    Tahun: String(data.tahun || '3').trim() || '3',
+    Jantina: String(data.jantina || '').trim().toUpperCase(),
+    Unit_Beruniform: data.unitBeruniform || '',
+    Kelab_Persatuan: data.kelabPersatuan || '',
+    Sukan_Permainan: data.sukanPermainan || '',
+    Status: 'ACTIVE'
+  };
+
+  upsertRow_(sheet, 'Murid_T3', 'ID_Murid', rowObj);
+  var extSynced = syncStudentToExternalTahun3Attendance_(ss, rowObj, prevUnits);
+  return { idMurid: id, syncedExternal: extSynced };
+}
+
+function handleDeleteMuridTahun3_(idMurid) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSchemaTab_(ss, 'Murid_T3');
+  var res = handleSoftDelete_('Murid_T3', 'ID_Murid', idMurid);
+  var extRemoved = removeStudentFromExternalTahun3Attendance_(ss, idMurid);
+  res.syncedExternal = extRemoved;
+  return res;
+}
+
+function handleImportMuridTahun3Bulk_(rows) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ensureSchemaTab_(ss, 'Murid_T3');
+  var toAppend = [];
+  var importedObjs = [];
+  var base = Date.now().toString().slice(-5);
+
+  rows.forEach(function (r, idx) {
+    if (!r.nama) return;
+    var obj = {
+      ID_Murid: r.idMurid || ('M3_' + base + '_' + (idx + 1)),
+      Nama: String(r.nama).trim().toUpperCase(),
+      Kelas: String(r.kelas || '').trim(),
+      Tahun: String(r.tahun || '3').trim() || '3',
+      Jantina: String(r.jantina || '').trim().toUpperCase(),
+      Unit_Beruniform: r.unitBeruniform || '',
+      Kelab_Persatuan: r.kelabPersatuan || '',
+      Sukan_Permainan: r.sukanPermainan || '',
+      Status: 'ACTIVE'
+    };
+    importedObjs.push(obj);
+    toAppend.push([
+      obj.ID_Murid, obj.Nama, obj.Kelas, obj.Tahun, obj.Jantina,
+      obj.Unit_Beruniform, obj.Kelab_Persatuan, obj.Sukan_Permainan, 'ACTIVE'
+    ]);
+  });
+
+  if (toAppend.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, SCHEMA.Murid_T3.length).setValues(toAppend);
+    syncBulkStudentsToExternalTahun3Attendance_(ss, importedObjs);
+  }
+  return { imported: toAppend.length };
+}
+
 function handleSaveTetapan_(kvMap) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Tetapan');
@@ -879,6 +1163,20 @@ function handleSaveTetapan_(kvMap) {
     cleanMap.kehadiran_sheet_id = eid;
     cleanMap.kehadiran_sheet_url = eid
       ? ('https://docs.google.com/spreadsheets/d/' + eid + '/edit')
+      : '';
+  }
+
+  if (cleanMap.kehadiran_t3_sheet_url !== undefined) {
+    var extractedT3Id = extractSpreadsheetId_(cleanMap.kehadiran_t3_sheet_url);
+    cleanMap.kehadiran_t3_sheet_id = extractedT3Id;
+    cleanMap.kehadiran_t3_sheet_url = extractedT3Id
+      ? ('https://docs.google.com/spreadsheets/d/' + extractedT3Id + '/edit')
+      : '';
+  } else if (cleanMap.kehadiran_t3_sheet_id !== undefined) {
+    var eidT3 = extractSpreadsheetId_(cleanMap.kehadiran_t3_sheet_id);
+    cleanMap.kehadiran_t3_sheet_id = eidT3;
+    cleanMap.kehadiran_t3_sheet_url = eidT3
+      ? ('https://docs.google.com/spreadsheets/d/' + eidT3 + '/edit')
       : '';
   }
 
@@ -1219,12 +1517,18 @@ function getChunkedCache_(key) {
 function clearAllCaches_() {
   try {
     var cache = CacheService.getScriptCache();
-    var keys = ['koku360_bootstrap_meta'];
-    for (var i = 0; i < CACHE_MAX_CHUNKS; i++) keys.push('koku360_bootstrap_' + i);
+    var keys = ['koku360_bootstrap_meta', 'koku360_t3_bootstrap_meta'];
+    for (var i = 0; i < CACHE_MAX_CHUNKS; i++) {
+      keys.push('koku360_bootstrap_' + i);
+      keys.push('koku360_t3_bootstrap_' + i);
+    }
     EXTERNAL_UNIT_TABS.forEach(function (u) {
       var uk = 'koku360_uatt_' + slug_(u.nama);
-      keys.push(uk + '_meta');
-      for (var j = 0; j < 4; j++) keys.push(uk + '_' + j);
+      var ukT3 = 'koku360_t3_uatt_' + slug_(u.nama);
+      keys.push(uk + '_meta', ukT3 + '_meta');
+      for (var j = 0; j < 4; j++) {
+        keys.push(uk + '_' + j, ukT3 + '_' + j);
+      }
     });
     cache.removeAll(keys);
   } catch (e) {}
@@ -1403,33 +1707,100 @@ function loadExternalAttendanceSummary_(extId, minPerjumpaan) {
 }
 
 /**
- * Bacaan ON-DEMAND 1 tab unit sahaja untuk halaman Kehadiran (View-Only + Export PDF/Excel).
+ * Bacaan ON-DEMAND 1 tab unit sahaja untuk halaman Kehadiran Tahap 2 (View-Only + Export PDF/Excel).
  */
 function loadUnitAttendanceDetail_(unitName) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var minP = getMinPerjumpaan_(ss);
   var extId = extractSpreadsheetId_(
     getStoredTetapanValue_(ss, 'kehadiran_sheet_id', '') ||
     getStoredTetapanValue_(ss, 'kehadiran_sheet_url', '')
   );
+  return loadExternalUnitAttendanceDetail_(ss, unitName, {
+    extId: extId,
+    maxStudents: T2_MAX_STUDENTS,
+    defaultTeacherStartRow: T2_TEACHER_START_ROW,
+    idPrefix: '',
+    useMasterFallback: true
+  });
+}
+
+/**
+ * Bacaan ON-DEMAND 1 tab unit sahaja untuk halaman Koku Tahun 3 (maks 50 murid/unit).
+ */
+function loadTahun3UnitAttendanceDetail_(unitName) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var extT3Id = extractSpreadsheetId_(
+    getStoredTetapanValue_(ss, 'kehadiran_t3_sheet_id', '') ||
+    getStoredTetapanValue_(ss, 'kehadiran_t3_sheet_url', '')
+  );
+  return loadExternalUnitAttendanceDetail_(ss, unitName, {
+    extId: extT3Id,
+    maxStudents: T3_MAX_STUDENTS,
+    defaultTeacherStartRow: T3_TEACHER_START_ROW,
+    idPrefix: 'T3_',
+    useMasterFallback: false
+  });
+}
+
+function loadExternalUnitAttendanceDetail_(ss, unitName, cfg) {
+  var minP = getMinPerjumpaan_(ss);
+  var extId = cfg.extId || '';
+  var maxStudents = cfg.maxStudents || T2_MAX_STUDENTS;
+  var defaultTeacherStartRow = cfg.defaultTeacherStartRow || T2_TEACHER_START_ROW;
+  var idPrefix = cfg.idPrefix || '';
   var meta = findExternalUnitMeta_(unitName);
   var canonicalUnit = meta ? meta.nama : unitName;
 
-  // Jika belum sambung Sheets Kehadiran asing, jatuh balik baca dari tab Master (hanya unit ini)
   if (!extId) {
-    var fallbackSessions = readObjects_(ss.getSheetByName('Kehadiran_Sesi')).filter(function (s) {
-      return isActive_(s) && s.Unit === canonicalUnit;
+    if (cfg.useMasterFallback) {
+      var fallbackSessions = readObjects_(ss.getSheetByName('Kehadiran_Sesi')).filter(function (s) {
+        return isActive_(s) && s.Unit === canonicalUnit;
+      });
+      var fallbackMatrix = readObjects_(ss.getSheetByName('Kehadiran_Murid')).filter(function (m) {
+        return m.Unit === canonicalUnit && Number(m.Jumlah_Sesi || 0) > 0;
+      });
+      return {
+        source: 'master_fallback',
+        unit: canonicalUnit,
+        kategori: meta ? meta.kategori : '',
+        sheetUrl: '',
+        sessions: fallbackSessions,
+        matrix: fallbackMatrix,
+        teachers: [],
+        dates: []
+      };
+    }
+
+    var t3Sheet = ensureSchemaTab_(ss, 'Murid_T3');
+    var t3Students = readObjects_(t3Sheet).filter(function (m) {
+      return isActive_(m) && (
+        m.Unit_Beruniform === canonicalUnit ||
+        m.Kelab_Persatuan === canonicalUnit ||
+        m.Sukan_Permainan === canonicalUnit
+      );
     });
-    var fallbackMatrix = readObjects_(ss.getSheetByName('Kehadiran_Murid')).filter(function (m) {
-      return m.Unit === canonicalUnit && Number(m.Jumlah_Sesi || 0) > 0;
+    var emptyMatrix = t3Students.map(function (m) {
+      return {
+        Key_ID: m.ID_Murid + '__' + idPrefix + slug_(canonicalUnit),
+        ID_Murid: m.ID_Murid,
+        Nama: m.Nama,
+        Kelas: m.Kelas,
+        Kategori: meta ? meta.kategori : '',
+        Unit: canonicalUnit,
+        P1: '', P2: '', P3: '', P4: '', P5: '', P6: '', P7: '', P8: '', P9: '', P10: '',
+        P11: '', P12: '', P13: '', P14: '', P15: '',
+        Jumlah_Hadir: 0,
+        Jumlah_Sesi: 0,
+        Peratus: 0
+      };
     });
     return {
-      source: 'master_fallback',
+      source: 'unlinked',
       unit: canonicalUnit,
       kategori: meta ? meta.kategori : '',
       sheetUrl: '',
-      sessions: fallbackSessions,
-      matrix: fallbackMatrix,
+      sessions: [],
+      matrix: emptyMatrix,
       teachers: [],
       dates: []
     };
@@ -1446,8 +1817,9 @@ function loadUnitAttendanceDetail_(unitName) {
   var gid = sheet.getSheetId();
   var tabUrl = baseUrl + '#gid=' + gid;
 
-  // Baca sekali gus (1 batch read: A6:T152 = 147 baris x 20 kolum — sangat pantas!)
-  var lastR = Math.min(153, sheet.getLastRow());
+  // Baca sekali gus (1 batch read: A6:T{teacherEnd+1} — sangat pantas!)
+  var maxReadRow = defaultTeacherStartRow + 13;
+  var lastR = Math.min(maxReadRow, sheet.getLastRow());
   var numCols = Math.min(20, sheet.getLastColumn());
   var block = sheet.getRange(6, 1, Math.max(1, lastR - 5), numCols).getValues();
   // Indeks dalam block: row N berada pada block[N - 6]
@@ -1457,10 +1829,10 @@ function loadUnitAttendanceDetail_(unitName) {
     dates.push(formatIsoDateValue_(dateRow[4 + p]));
   }
 
-  // 1. Kumpul murid aktif (Baris 7..136 -> block[1..130])
+  // 1. Kumpul murid aktif (Baris 7..(6+maxStudents) -> block[1..maxStudents])
   var rawStudents = [];
   var sessionStudentPresent = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  for (var sr = 1; sr <= 130 && sr < block.length; sr++) {
+  for (var sr = 1; sr <= maxStudents && sr < block.length; sr++) {
     var row = block[sr];
     var nama = String(row[2] || '').trim();
     if (!nama) continue;
@@ -1478,10 +1850,10 @@ function loadUnitAttendanceDetail_(unitName) {
     });
   }
 
-  // 2. Kumpul guru penasihat — auto-kesan kedudukan baris baharu (140..151) atau lama (141..152)
-  var teacherStartBlockIdx = 134; // Baris 140 -> block[134]
-  if (block[134] && String(block[134][2] || '').toUpperCase().indexOf('KEHADIRAN GURU') >= 0) {
-    teacherStartBlockIdx = 135; // Versi lama: Baris 140 ialah header, guru bermula Baris 141
+  // 2. Kumpul guru penasihat — auto-kesan jika baris header guru berada di kedudukan tersebut
+  var teacherStartBlockIdx = defaultTeacherStartRow - 6;
+  if (block[teacherStartBlockIdx] && String(block[teacherStartBlockIdx][2] || '').toUpperCase().indexOf('KEHADIRAN GURU') >= 0) {
+    teacherStartBlockIdx += 1;
   }
   var teachers = [];
   var sessionTeacherNames = [];
@@ -1520,7 +1892,7 @@ function loadUnitAttendanceDetail_(unitName) {
     if (executed) {
       var pct = totalStudents > 0 ? Math.round((sessionStudentPresent[sp] / totalStudents) * 1000) / 10 : 0;
       sessions.push({
-        Sesi_ID: slug_(canonicalUnit) + '_P' + (sp + 1),
+        Sesi_ID: idPrefix + slug_(canonicalUnit) + '_P' + (sp + 1),
         Unit: canonicalUnit,
         Kategori: meta ? meta.kategori : '',
         Perjumpaan: sp + 1,
@@ -1541,7 +1913,7 @@ function loadUnitAttendanceDetail_(unitName) {
   // 3. Bina matriks Kehadiran_Murid serasi 100% dengan PDF B1 & Excel exporter
   var matrix = rawStudents.map(function (stu) {
     var obj = {
-      Key_ID: stu.idMurid + '__' + slug_(canonicalUnit),
+      Key_ID: stu.idMurid + '__' + idPrefix + slug_(canonicalUnit),
       ID_Murid: stu.idMurid,
       Nama: stu.nama,
       Kelas: stu.kelas,
@@ -1583,16 +1955,27 @@ function loadUnitAttendanceDetail_(unitName) {
   };
 }
 
-function testExternalKehadiranSheet_(urlOrId) {
+function testExternalKehadiranSheet_(urlOrId, isTahun3) {
   var id = extractSpreadsheetId_(urlOrId);
   if (!id) {
-    throw new Error('URL atau ID Google Sheets Kehadiran tidak sah.');
+    throw new Error(
+      isTahun3
+        ? 'URL atau ID Google Sheets Kehadiran Tahun 3 tidak sah.'
+        : 'URL atau ID Google Sheets Kehadiran tidak sah.'
+    );
   }
   var extSs = SpreadsheetApp.openById(id);
   var hasRingkasan = Boolean(extSs.getSheetByName('RINGKASAN_SESI'));
   var hasTakwim = Boolean(extSs.getSheetByName('TAKWIM') || extSs.getSheetByName('TARIKH PERJUMPAAN'));
   if (!hasRingkasan) {
-    throw new Error('Fail ditemui ("' + extSs.getName() + '"), tetapi tab "RINGKASAN_SESI" tiada. Sila jalankan setupKehadiranWorkbook() daripada gas/KehadiranSheet.gs dahulu.');
+    throw new Error(
+      'Fail ditemui ("' +
+        extSs.getName() +
+        '"), tetapi tab "RINGKASAN_SESI" tiada. Sila jalankan ' +
+        (isTahun3
+          ? 'setupKehadiranTahun3Workbook() daripada gas/KehadiranTahun3Sheet.gs dahulu.'
+          : 'setupKehadiranWorkbook() daripada gas/KehadiranSheet.gs dahulu.')
+    );
   }
   var summary = loadExternalAttendanceSummary_(id, 12);
   return {
@@ -1623,8 +2006,22 @@ function getLinkedKehadiranSpreadsheet_(ss) {
   }
 }
 
-function upsertStudentInUnitTab_(sheet, studentObj) {
-  var range = sheet.getRange(7, 2, 130, 18); // B7:S136 (ID, Nama, Kelas, P1..P15)
+function getLinkedKehadiranTahun3Spreadsheet_(ss) {
+  var extId = extractSpreadsheetId_(
+    getStoredTetapanValue_(ss, 'kehadiran_t3_sheet_id', '') ||
+    getStoredTetapanValue_(ss, 'kehadiran_t3_sheet_url', '')
+  );
+  if (!extId) return null;
+  try {
+    return SpreadsheetApp.openById(extId);
+  } catch (e) {
+    return null;
+  }
+}
+
+function upsertStudentInUnitTab_(sheet, studentObj, maxStudents) {
+  var cap = maxStudents || T2_MAX_STUDENTS;
+  var range = sheet.getRange(7, 2, cap, 18); // B7:S{6+cap} (ID, Nama, Kelas, P1..P15)
   var vals = range.getValues();
   var targetId = String(studentObj.ID_Murid || '').trim();
   var targetName = String(studentObj.Nama || '').trim().toUpperCase();
@@ -1665,11 +2062,12 @@ function upsertStudentInUnitTab_(sheet, studentObj) {
 }
 
 /**
- * Buang murid daripada tab unit & rapatkan baris bawah naik 1 tingkat dalam B7:S136
- * (TANPA deleteRow() supaya formula Baris 137 & Bahagian Guru Penasihat TIDAK rosak!).
+ * Buang murid daripada tab unit & rapatkan baris bawah naik 1 tingkat dalam B7:S{6+cap}
+ * (TANPA deleteRow() supaya formula jumlah & Bahagian Guru Penasihat TIDAK rosak!).
  */
-function removeStudentFromUnitTab_(sheet, idMurid) {
-  var range = sheet.getRange(7, 2, 130, 18); // B7:S136
+function removeStudentFromUnitTab_(sheet, idMurid, maxStudents) {
+  var cap = maxStudents || T2_MAX_STUDENTS;
+  var range = sheet.getRange(7, 2, cap, 18);
   var vals = range.getValues();
   var targetId = String(idMurid || '').trim();
   var kept = [];
@@ -1692,15 +2090,14 @@ function removeStudentFromUnitTab_(sheet, idMurid) {
 
   if (!removed) return false;
 
-  while (kept.length < 130) {
+  while (kept.length < cap) {
     kept.push(['', '', '', false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]);
   }
   range.setValues(kept);
   return true;
 }
 
-function syncStudentToExternalAttendance_(ss, studentObj, prevUnits) {
-  var extSs = getLinkedKehadiranSpreadsheet_(ss);
+function syncStudentToExternalSheet_(extSs, studentObj, prevUnits, maxStudents) {
   if (!extSs) return false;
   try {
     var newUnits = [
@@ -1709,23 +2106,21 @@ function syncStudentToExternalAttendance_(ss, studentObj, prevUnits) {
       String(studentObj.Sukan_Permainan || '').trim()
     ].filter(function (u) { return Boolean(u); });
 
-    // Jika murid bertukar unit, buang daripada unit lama terlebih dahulu
     (prevUnits || []).forEach(function (oldU) {
       if (newUnits.indexOf(oldU) === -1) {
         var oldMeta = findExternalUnitMeta_(oldU);
         if (oldMeta) {
           var oldSh = extSs.getSheetByName(oldMeta.tab);
-          if (oldSh) removeStudentFromUnitTab_(oldSh, studentObj.ID_Murid);
+          if (oldSh) removeStudentFromUnitTab_(oldSh, studentObj.ID_Murid, maxStudents);
         }
       }
     });
 
-    // Tambah atau kemas kini pada semua unit aktif murid
     newUnits.forEach(function (uName) {
       var meta = findExternalUnitMeta_(uName);
       if (!meta) return;
       var sh = extSs.getSheetByName(meta.tab);
-      if (sh) upsertStudentInUnitTab_(sh, studentObj);
+      if (sh) upsertStudentInUnitTab_(sh, studentObj, maxStudents);
     });
     return true;
   } catch (e) {
@@ -1733,14 +2128,13 @@ function syncStudentToExternalAttendance_(ss, studentObj, prevUnits) {
   }
 }
 
-function removeStudentFromExternalAttendance_(ss, idMurid) {
-  var extSs = getLinkedKehadiranSpreadsheet_(ss);
+function removeStudentFromExternalSheet_(extSs, idMurid, maxStudents) {
   if (!extSs) return false;
   try {
     var anyRemoved = false;
     EXTERNAL_UNIT_TABS.forEach(function (meta) {
       var sh = extSs.getSheetByName(meta.tab);
-      if (sh && removeStudentFromUnitTab_(sh, idMurid)) {
+      if (sh && removeStudentFromUnitTab_(sh, idMurid, maxStudents)) {
         anyRemoved = true;
       }
     });
@@ -1750,8 +2144,7 @@ function removeStudentFromExternalAttendance_(ss, idMurid) {
   }
 }
 
-function syncBulkStudentsToExternalAttendance_(ss, studentObjs) {
-  var extSs = getLinkedKehadiranSpreadsheet_(ss);
+function syncBulkStudentsToExternalSheet_(extSs, studentObjs, maxStudents) {
   if (!extSs || !studentObjs || studentObjs.length === 0) return false;
   try {
     EXTERNAL_UNIT_TABS.forEach(function (meta) {
@@ -1762,11 +2155,35 @@ function syncBulkStudentsToExternalAttendance_(ss, studentObjs) {
       var sh = extSs.getSheetByName(meta.tab);
       if (!sh) return;
       matched.forEach(function (stu) {
-        upsertStudentInUnitTab_(sh, stu);
+        upsertStudentInUnitTab_(sh, stu, maxStudents);
       });
     });
     return true;
   } catch (e) {
     return false;
   }
+}
+
+function syncStudentToExternalAttendance_(ss, studentObj, prevUnits) {
+  return syncStudentToExternalSheet_(getLinkedKehadiranSpreadsheet_(ss), studentObj, prevUnits, T2_MAX_STUDENTS);
+}
+
+function removeStudentFromExternalAttendance_(ss, idMurid) {
+  return removeStudentFromExternalSheet_(getLinkedKehadiranSpreadsheet_(ss), idMurid, T2_MAX_STUDENTS);
+}
+
+function syncBulkStudentsToExternalAttendance_(ss, studentObjs) {
+  return syncBulkStudentsToExternalSheet_(getLinkedKehadiranSpreadsheet_(ss), studentObjs, T2_MAX_STUDENTS);
+}
+
+function syncStudentToExternalTahun3Attendance_(ss, studentObj, prevUnits) {
+  return syncStudentToExternalSheet_(getLinkedKehadiranTahun3Spreadsheet_(ss), studentObj, prevUnits, T3_MAX_STUDENTS);
+}
+
+function removeStudentFromExternalTahun3Attendance_(ss, idMurid) {
+  return removeStudentFromExternalSheet_(getLinkedKehadiranTahun3Spreadsheet_(ss), idMurid, T3_MAX_STUDENTS);
+}
+
+function syncBulkStudentsToExternalTahun3Attendance_(ss, studentObjs) {
+  return syncBulkStudentsToExternalSheet_(getLinkedKehadiranTahun3Spreadsheet_(ss), studentObjs, T3_MAX_STUDENTS);
 }

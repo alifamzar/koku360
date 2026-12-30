@@ -299,6 +299,14 @@ export const MASA_PRESETS = [
   '2.00 p.m. - 4.00 p.m.',
 ];
 
+export const MASA_PRESETS_TAHUN3 = [
+  '11.30 a.m. - 12.30 p.m.',
+  '12.30 p.m. - 1.30 p.m.',
+  '1.30 p.m. - 2.30 p.m.',
+  '7.30 a.m. - 8.30 a.m.',
+  '8.00 a.m. - 9.00 a.m.',
+];
+
 const HARI_BM = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
 
 export function getHariFromDate(isoDate) {
@@ -682,5 +690,168 @@ export function buildDemoSeedData() {
     swot,
     pertandingan,
     ajk,
+  };
+}
+
+export const TAHUN3_MAX_STUDENTS = 50;
+
+/**
+ * Data Contoh (Mod Demo) khusus Koku Tahun 3 — terasing sepenuhnya daripada Tahap 2.
+ */
+export function buildDemoTahun3SeedData() {
+  const sampleClasses = ['3 Cemerlang', '3 Bestari', '3 Gemilang', '3 Dinamik'];
+  const kpUnits = UNITS.filter((u) => u.kategori === 'Kelab & Persatuan').map((u) => u.nama);
+  const spUnits = UNITS.filter((u) => u.kategori === 'Sukan & Permainan').map((u) => u.nama);
+  const maleUb = ['Bulan Sabit Merah Malaysia', 'Pengakap', 'Tunas Kadet Remaja Sekolah'];
+  const femaleUb = [
+    'Bulan Sabit Merah Malaysia',
+    'Pengakap',
+    'Tunas Kadet Remaja Sekolah',
+    'Pergerakan Puteri Islam Malaysia',
+    'Pandu Puteri Tunas',
+  ];
+
+  const sampleNames = [
+    ['MUHAMMAD IMAN DANISH BIN HAFIZ', 'L'],
+    ['NUR AINA SAFIYYA BINTI AZIZUL', 'P'],
+    ['ADAM RAYYAN BIN KHAIRUL ANWAR', 'L'],
+    ['SITI NUR ZARA BINTI FAUZI', 'P'],
+    ['AARAV SHARMA A/L PRAKASH', 'L'],
+    ['CHLOE TAN MEI LING', 'P'],
+    ['MUHAMMAD AMMAR HARITH BIN ROSDI', 'L'],
+    ['NURUL HANNAH BINTI SAIFUL', 'P'],
+    ['LUCAS LIM WEI MING', 'L'],
+    ['ANANYA NAIR A/P VIJAY', 'P'],
+    ['FARHAN HAKIMI BIN ZAMRI', 'L'],
+    ['PUTERI QALEESYA BINTI SHAHRIZAL', 'P'],
+    ['MUHAMMAD UMAR RAYQAL BIN FADZLI', 'L'],
+    ['NUR DAMIA BATRISYIA BINTI NASIR', 'P'],
+    ['RYAN WONG JIA JUN', 'L'],
+    ['DHIVYA SRI A/P MURUGAN', 'P'],
+    ['MUHAMMAD AQIL ZIKRI BIN KAMARUL', 'L'],
+    ['AISYAH HUMAIRA BINTI ZULKARNAIN', 'P'],
+    ['DANIEL HAKIM BIN NORHISYAM', 'L'],
+    ['NUR ALYA MARISSA BINTI HASSAN', 'P'],
+  ];
+
+  const murid = sampleNames.map(([nama, jantina], idx) => {
+    const ub =
+      idx < 10
+        ? 'Bulan Sabit Merah Malaysia'
+        : jantina === 'P'
+          ? femaleUb[idx % femaleUb.length]
+          : maleUb[idx % maleUb.length];
+    return {
+      ID_Murid: `M3_2027${String(idx + 1).padStart(3, '0')}`,
+      Nama: nama,
+      Kelas: sampleClasses[idx % sampleClasses.length],
+      Tahun: '3',
+      Jantina: jantina,
+      Unit_Beruniform: ub,
+      Kelab_Persatuan: kpUnits[idx % kpUnits.length],
+      Sukan_Permainan: spUnits[idx % spUnits.length],
+      Status: 'ACTIVE',
+    };
+  });
+
+  const bsmmStudents = murid.filter((m) => m.Unit_Beruniform === 'Bulan Sabit Merah Malaysia');
+  const kehadiranMurid = bsmmStudents.map((m, idx) => {
+    const p1 = idx % 7 === 0 ? 'TH' : 'H';
+    const p2 = 'H';
+    const hadir = [p1, p2].filter((x) => x === 'H').length;
+    return {
+      Key_ID: `${m.ID_Murid}__T3_BULAN_SABIT_MERAH_MALAYSIA`,
+      ID_Murid: m.ID_Murid,
+      Nama: m.Nama,
+      Kelas: m.Kelas,
+      Kategori: 'Unit Beruniform',
+      Unit: 'Bulan Sabit Merah Malaysia',
+      P1: p1,
+      P2: p2,
+      P3: '', P4: '', P5: '', P6: '', P7: '', P8: '', P9: '', P10: '', P11: '', P12: '', P13: '', P14: '', P15: '',
+      Jumlah_Hadir: hadir,
+      Jumlah_Sesi: 2,
+      Peratus: calcKehadiranPeratus(hadir, SCHOOL_INFO.minPerjumpaan),
+    };
+  });
+
+  const p1Hadir = kehadiranMurid.filter((r) => r.P1 === 'H').length;
+  const kehadiranSesi = [
+    {
+      Sesi_ID: 'T3_BULAN_SABIT_MERAH_MALAYSIA_P1',
+      Unit: 'Bulan Sabit Merah Malaysia',
+      Kategori: 'Unit Beruniform',
+      Perjumpaan: 1,
+      Tarikh: '2027-01-12',
+      Hari: 'Selasa',
+      Masa: '11.30 a.m. - 12.30 p.m.',
+      Tempat: 'Kelas 3 Cemerlang',
+      Guru_Hadir: 'Cikgu Nabilah, Cikgu Syafiq',
+      Jumlah_Guru: '2/2',
+      Hadir_Murid: p1Hadir,
+      Jumlah_Murid: bsmmStudents.length,
+      Peratus: bsmmStudents.length ? Math.round((p1Hadir / bsmmStudents.length) * 1000) / 10 : 0,
+      Catatan: 'Pengenalan Unit Kokurikulum Tahun 3',
+      Kemaskini: '2027-01-12T07:30:00.000Z',
+      Status: 'ACTIVE',
+    },
+    {
+      Sesi_ID: 'T3_BULAN_SABIT_MERAH_MALAYSIA_P2',
+      Unit: 'Bulan Sabit Merah Malaysia',
+      Kategori: 'Unit Beruniform',
+      Perjumpaan: 2,
+      Tarikh: '2027-01-26',
+      Hari: 'Selasa',
+      Masa: '11.30 a.m. - 12.30 p.m.',
+      Tempat: 'Kelas 3 Cemerlang',
+      Guru_Hadir: 'Cikgu Nabilah, Cikgu Syafiq',
+      Jumlah_Guru: '2/2',
+      Hadir_Murid: bsmmStudents.length,
+      Jumlah_Murid: bsmmStudents.length,
+      Peratus: 100,
+      Catatan: 'Asas Kebersihan & Keselamatan Diri',
+      Kemaskini: '2027-01-26T07:30:00.000Z',
+      Status: 'ACTIVE',
+    },
+  ];
+
+  const rph = [
+    {
+      RPH_ID: 'T3_BULAN_SABIT_MERAH_MALAYSIA_P1',
+      Unit: 'Bulan Sabit Merah Malaysia',
+      Kategori: 'Unit Beruniform',
+      Perjumpaan: 1,
+      Tarikh: '2027-01-12',
+      Hari: 'Selasa',
+      Masa: '11.30 a.m. - 12.30 p.m.',
+      Tempat: 'Kelas 3 Cemerlang',
+      Kehadiran_Ahli: `${p1Hadir}/${bsmmStudents.length}`,
+      Kehadiran_Guru: '2/2',
+      Tajuk: 'PENGENALAN UNIT BERUNIFORM BSMM TAHUN 3',
+      Objektif: 'Murid Tahun 3 dapat mengenal logo, pakaian seragam dan peraturan asas perjumpaan kokurikulum.',
+      Aktiviti: '1. Pendaftaran kehadiran murid Tahun 3.\n2. Penerangan ringkas tentang sejarah dan simbol BSMM.\n3. Aktiviti mewarna lencana BSMM dan rumusan guru.',
+      PIKEBM: 'DILAKSANAKAN',
+      Refleksi: 'Murid Tahun 3 sangat teruja dan memberi kerjasama yang baik sepanjang aktiviti pengenalan.',
+      Disediakan_Oleh: 'CIKGU NABILAH BINTI HAMZAH',
+      Disahkan_Oleh: SCHOOL_INFO.pkKoku,
+      Kemaskini: '2027-01-12T08:00:00.000Z',
+      Status: 'ACTIVE',
+    },
+  ];
+
+  return {
+    murid,
+    kehadiranSesi,
+    kehadiranMurid,
+    kehadiranMeta: {
+      source: 'demo',
+      connected: false,
+      sheetId: '',
+      sheetUrl: '',
+      unitLinks: {},
+      error: '',
+    },
+    takwim: { 'Unit Beruniform': [], 'Kelab & Persatuan': [], 'Sukan & Permainan': [] },
+    rph,
   };
 }

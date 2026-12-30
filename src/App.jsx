@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FolderOpen,
+  GraduationCap,
   Info,
   LayoutDashboard,
   Lock,
@@ -19,7 +20,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { fetchBootstrap, isLiveMode, postAction } from './services/api';
+import { fetchBootstrap, fetchTahun3Bootstrap, isLiveMode, postAction } from './services/api';
 import {
   getMyUnits,
   isAdminUnlocked,
@@ -34,6 +35,7 @@ import AccessGate from './components/AccessGate';
 import DashboardPage from './pages/DashboardPage';
 import KehadiranPage from './pages/KehadiranPage';
 import RphPage from './pages/RphPage';
+import KokuTahun3Page from './pages/KokuTahun3Page';
 import FailDigitalPage from './pages/FailDigitalPage';
 import BorangDigitalPage from './pages/BorangDigitalPage';
 import SenaraiMuridPage from './pages/SenaraiMuridPage';
@@ -53,6 +55,7 @@ const NAV_GROUPS = [
     items: [
       { id: 'kehadiran', label: 'Kehadiran', icon: ClipboardCheck },
       { id: 'rph', label: 'RPH & Laporan', icon: BookOpen },
+      { id: 'tahun3', label: 'Koku Tahun 3', icon: GraduationCap },
     ],
   },
   {
@@ -74,6 +77,7 @@ const PAGE_LABELS = {
   status: 'Status Unit',
   kehadiran: 'Kehadiran',
   rph: 'RPH & Laporan',
+  tahun3: 'Koku Tahun 3',
   fail: 'Fail Digital',
   borang: 'Borang & E-Sijil',
   murid: 'Senarai Murid',
@@ -88,6 +92,8 @@ export default function App() {
   const [focusedUnit, setFocusedUnit] = useState('');
   const [myUnits] = useState(() => getMyUnits());
   const [db, setDb] = useState(null);
+  const [t3Db, setT3Db] = useState(null);
+  const [loadingT3, setLoadingT3] = useState(false);
   const [mode, setMode] = useState(() => (isLiveMode() ? 'connecting' : 'demo'));
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -96,6 +102,7 @@ export default function App() {
   const [waBannerDismissed, setWaBannerDismissed] = useState(false);
   const hasUnsavedChangesRef = useRef(false);
   const hasLoadedRef = useRef(false);
+  const hasLoadedT3Ref = useRef(false);
 
   const handleDirtyChange = useCallback((dirty) => {
     hasUnsavedChangesRef.current = Boolean(dirty);
@@ -140,10 +147,36 @@ export default function App() {
     [showToast]
   );
 
+  const loadTahun3Data = useCallback(
+    async (fresh = false) => {
+      try {
+        setLoadingT3(true);
+        const res = await fetchTahun3Bootstrap(fresh);
+        hasLoadedT3Ref.current = true;
+        setT3Db(res.data);
+        return res.data;
+      } catch (err) {
+        showToast(err.message || 'Gagal memuatkan data Koku Tahun 3.', 'error');
+        return null;
+      } finally {
+        setLoadingT3(false);
+      }
+    },
+    [showToast]
+  );
+
   useEffect(() => {
     if (!unlocked) return;
     loadData(false);
   }, [unlocked, loadData]);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    const needsT3 = page === 'tahun3' || (page === 'tetapan' && adminUnlocked);
+    if (needsT3 && !hasLoadedT3Ref.current) {
+      loadTahun3Data(false);
+    }
+  }, [unlocked, page, adminUnlocked, loadTahun3Data]);
 
   const handleUnlock = () => {
     setPortalUnlocked(true);
@@ -206,11 +239,39 @@ export default function App() {
     if (!res || res.ok !== true) {
       throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
     }
+
+    const isTahun3Action =
+      action === 'saveRphTahun3' ||
+      action === 'deleteRphTahun3' ||
+      action === 'saveMuridTahun3' ||
+      action === 'deleteMuridTahun3' ||
+      action === 'importMuridTahun3Bulk';
+
+    if (isTahun3Action) {
+      if (res.tahun3Data) {
+        setT3Db(res.tahun3Data);
+      } else {
+        await loadTahun3Data(false);
+      }
+      return res;
+    }
+
     if (res.data) {
       setDb(res.data);
     } else {
       // doPost GAS sudah membersihkan cache; muat dengan fresh=false supaya bacaan pertama terus mengisi cache untuk guru lain
       await loadData(false);
+    }
+
+    if (
+      action === 'saveTetapan' &&
+      hasLoadedT3Ref.current &&
+      payload?.data &&
+      (Object.prototype.hasOwnProperty.call(payload.data, 'kehadiran_t3_sheet_url') ||
+        Object.prototype.hasOwnProperty.call(payload.data, 'kehadiran_t3_sheet_id') ||
+        Object.prototype.hasOwnProperty.call(payload.data, 'kehadiran_sheet_url'))
+    ) {
+      await loadTahun3Data(true);
     }
     return res;
   };
@@ -354,13 +415,18 @@ export default function App() {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => loadData(true)}
-            disabled={refreshing}
+            onClick={() => {
+              loadData(true);
+              if (hasLoadedT3Ref.current || page === 'tahun3' || (page === 'tetapan' && adminUnlocked)) {
+                loadTahun3Data(true);
+              }
+            }}
+            disabled={refreshing || loadingT3}
             title="Refresh data terkini"
             aria-label="Refresh data terkini"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loadingT3 ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
@@ -490,6 +556,19 @@ export default function App() {
                   onDirtyChange={handleDirtyChange}
                 />
               )}
+              {page === 'tahun3' && (
+                <KokuTahun3Page
+                  db={db}
+                  t3Db={t3Db}
+                  loadingT3={loadingT3}
+                  myUnits={myUnits}
+                  onReloadTahun3={loadTahun3Data}
+                  onSaveAction={handleSaveAction}
+                  onNavigate={handleNavigate}
+                  showToast={showToast}
+                  onDirtyChange={handleDirtyChange}
+                />
+              )}
               {page === 'fail' && <FailDigitalPage />}
               {page === 'borang' && (
                 <BorangDigitalPage
@@ -513,11 +592,14 @@ export default function App() {
               {page === 'tetapan' && (
                 <TetapanPage
                   db={db}
+                  t3Db={t3Db}
+                  loadingT3={loadingT3}
                   mode={mode}
                   adminUnlocked={adminUnlocked}
                   onAdminUnlock={handleAdminUnlock}
                   onAdminLock={handleAdminLock}
                   onReload={loadData}
+                  onReloadTahun3={loadTahun3Data}
                   onSaveAction={handleSaveAction}
                   showToast={showToast}
                 />

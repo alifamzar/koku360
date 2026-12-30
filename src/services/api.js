@@ -5,10 +5,16 @@ import {
   getSessionAdminPasscode,
   getSessionPortalPasscode,
 } from '../config/appConfig';
-import { buildDemoSeedData, calcKehadiranPeratus } from '../data/sksjData';
+import {
+  buildDemoSeedData,
+  buildDemoTahun3SeedData,
+  calcKehadiranPeratus,
+} from '../data/sksjData';
 
 const DEMO_DB_KEY = 'koku360_demo_db_v2';
+const DEMO_T3_DB_KEY = 'koku360_demo_t3_db_v1';
 let memoryDemoDb = null;
+let memoryDemoT3Db = null;
 
 function slug(str) {
   return String(str || '')
@@ -45,9 +51,39 @@ function saveDemoDb(db) {
   }
 }
 
+function loadDemoT3Db() {
+  try {
+    const raw = localStorage.getItem(DEMO_T3_DB_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.murid) && Array.isArray(parsed.rph)) {
+        memoryDemoT3Db = parsed;
+        return parsed;
+      }
+    }
+  } catch {}
+  if (memoryDemoT3Db && Array.isArray(memoryDemoT3Db.murid)) {
+    return memoryDemoT3Db;
+  }
+  const seed = buildDemoTahun3SeedData();
+  saveDemoT3Db(seed);
+  return seed;
+}
+
+function saveDemoT3Db(db) {
+  memoryDemoT3Db = db;
+  try {
+    localStorage.setItem(DEMO_T3_DB_KEY, JSON.stringify(db));
+  } catch (e) {
+    console.warn('localStorage demo T3 quota/access warning (menggunakan memori sementara):', e);
+  }
+}
+
 export function resetDemoDb() {
   const seed = buildDemoSeedData();
   saveDemoDb(seed);
+  const t3Seed = buildDemoTahun3SeedData();
+  saveDemoT3Db(t3Seed);
   return seed;
 }
 
@@ -131,6 +167,99 @@ export async function testKehadiranSheetConnection(sheetUrlOrId) {
   const json = await res.json();
   if (!json.ok) {
     throw new Error(json.error || 'Gagal menguji pautan Google Sheets Kehadiran.');
+  }
+  return json.info;
+}
+
+/**
+ * Muat turun data Koku Tahun 3 secara on-demand (Murid_T3, RPH_T3 & ringkasan Kehadiran Tahun 3).
+ */
+export async function fetchTahun3Bootstrap(fresh = false) {
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    return { mode: 'demo', data: loadDemoT3Db() };
+  }
+  const sep = gasUrl.includes('?') ? '&' : '?';
+  const url = `${gasUrl}${sep}action=tahun3Bootstrap${fresh ? '&fresh=1' : ''}`;
+  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) {
+    if (String(json.error || '').includes('tidak dikenali')) {
+      return {
+        mode: 'live',
+        cached: false,
+        data: {
+          murid: [],
+          kehadiranSesi: [],
+          kehadiranMurid: [],
+          kehadiranMeta: {
+            source: 'legacy_gas',
+            connected: false,
+            sheetId: '',
+            sheetUrl: '',
+            unitLinks: {},
+            error: 'Pelayan Google Apps Script (gas/Code.gs) perlu dikemas kini & di-deploy semula untuk mengaktifkan modul Koku Tahun 3.',
+          },
+          takwim: { 'Unit Beruniform': [], 'Kelab & Persatuan': [], 'Sukan & Permainan': [] },
+          rph: [],
+          gasUpgradeRequired: true,
+        },
+      };
+    }
+    throw new Error(json.error || 'Gagal memuat turun data Koku Tahun 3.');
+  }
+  return { mode: 'live', cached: Boolean(json.cached), data: json.data };
+}
+
+/**
+ * Muat turun matriks kehadiran 1 unit Koku Tahun 3 secara on-demand (maks 50 murid/unit).
+ */
+export async function fetchTahun3UnitAttendance(unitName, fresh = false, fallbackT3Db = null) {
+  const gasUrl = getGasUrl();
+  const buildLocalFallback = (t3Obj, sourceLabel = 'demo') => {
+    const sessions = (t3Obj?.kehadiranSesi || []).filter((s) => s.Unit === unitName);
+    const matrix = (t3Obj?.kehadiranMurid || []).filter((m) => m.Unit === unitName);
+    return {
+      source: sourceLabel,
+      unit: unitName,
+      sheetUrl: t3Obj?.kehadiranMeta?.unitLinks?.[unitName]?.url || t3Obj?.kehadiranMeta?.sheetUrl || '',
+      sessions,
+      matrix,
+      teachers: [],
+      dates: [],
+    };
+  };
+
+  if (!gasUrl) {
+    return buildLocalFallback(fallbackT3Db || loadDemoT3Db(), 'demo');
+  }
+
+  const sep = gasUrl.includes('?') ? '&' : '?';
+  const url = `${gasUrl}${sep}action=tahun3UnitAttendance&unit=${encodeURIComponent(unitName)}${fresh ? '&fresh=1' : ''}`;
+  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) {
+    if (String(json.error || '').includes('tidak dikenali')) {
+      return buildLocalFallback(fallbackT3Db || {}, 'legacy_gas');
+    }
+    throw new Error(json.error || 'Gagal memuat turun rekod kehadiran Koku Tahun 3.');
+  }
+  return json.data;
+}
+
+export async function testTahun3SheetConnection(sheetUrlOrId) {
+  const target = String(sheetUrlOrId || '').trim();
+  if (!target) throw new Error('Sila masukkan pautan atau ID Google Sheets Kehadiran Tahun 3.');
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    throw new Error('Sambungkan Google Apps Script Web App terlebih dahulu sebelum menguji Sheets Tahun 3.');
+  }
+  const sep = gasUrl.includes('?') ? '&' : '?';
+  const url = `${gasUrl}${sep}action=testTahun3Sheet&url=${encodeURIComponent(target)}`;
+  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+  const json = await res.json();
+  if (!json.ok) {
+    throw new Error(json.error || 'Gagal menguji pautan Google Sheets Kehadiran Tahun 3.');
   }
   return json.info;
 }
@@ -435,6 +564,89 @@ function runDemoMutation(action, payload) {
       removeByKey(db.rph, 'RPH_ID', payload.id);
       result = { deleted: true };
       break;
+
+    case 'saveRphTahun3': {
+      const t3Db = loadDemoT3Db();
+      const p = Number(data.perjumpaan);
+      const rphId = data.rphId || `T3_${slug(data.unit)}_P${p}`;
+      upsertByKey(t3Db.rph, 'RPH_ID', {
+        RPH_ID: rphId,
+        Unit: data.unit,
+        Kategori: data.kategori || '',
+        Perjumpaan: p,
+        Tarikh: data.tarikh || '',
+        Hari: data.hari || '',
+        Masa: data.masa || '',
+        Tempat: data.tempat || '',
+        Kehadiran_Ahli: data.kehadiranAhli || '',
+        Kehadiran_Guru: data.kehadiranGuru || '',
+        Tajuk: data.tajuk || '',
+        Objektif: data.objektif || '',
+        Aktiviti: data.aktiviti || '',
+        PIKEBM: data.pikebm || 'DILAKSANAKAN',
+        Refleksi: data.refleksi || '',
+        Disediakan_Oleh: data.disediakanOleh || '',
+        Disahkan_Oleh: data.disahkanOleh || db.tetapan.pk_koku,
+        Kemaskini: now,
+        Status: 'ACTIVE',
+      });
+      saveDemoT3Db(t3Db);
+      return { ok: true, result: { rphId }, timestamp: now, tahun3Data: t3Db };
+    }
+
+    case 'deleteRphTahun3': {
+      const t3Db = loadDemoT3Db();
+      removeByKey(t3Db.rph, 'RPH_ID', payload.id);
+      saveDemoT3Db(t3Db);
+      return { ok: true, result: { deleted: true }, timestamp: now, tahun3Data: t3Db };
+    }
+
+    case 'saveMuridTahun3': {
+      const t3Db = loadDemoT3Db();
+      const idMurid = data.idMurid || `M3_${Date.now().toString().slice(-6)}`;
+      upsertByKey(t3Db.murid, 'ID_Murid', {
+        ID_Murid: idMurid,
+        Nama: String(data.nama || '').trim().toUpperCase(),
+        Kelas: String(data.kelas || '').trim(),
+        Tahun: String(data.tahun || '3').trim() || '3',
+        Jantina: String(data.jantina || '').trim().toUpperCase(),
+        Unit_Beruniform: data.unitBeruniform || '',
+        Kelab_Persatuan: data.kelabPersatuan || '',
+        Sukan_Permainan: data.sukanPermainan || '',
+        Status: 'ACTIVE',
+      });
+      saveDemoT3Db(t3Db);
+      return { ok: true, result: { idMurid }, timestamp: now, tahun3Data: t3Db };
+    }
+
+    case 'deleteMuridTahun3': {
+      const t3Db = loadDemoT3Db();
+      removeByKey(t3Db.murid, 'ID_Murid', payload.id);
+      saveDemoT3Db(t3Db);
+      return { ok: true, result: { deleted: true }, timestamp: now, tahun3Data: t3Db };
+    }
+
+    case 'importMuridTahun3Bulk': {
+      const t3Db = loadDemoT3Db();
+      const rows = payload.rows || [];
+      const base = Date.now().toString().slice(-5);
+      rows.forEach((r, idx) => {
+        if (!r.nama) return;
+        t3Db.murid.push({
+          ID_Murid: r.idMurid || `M3_${base}_${idx + 1}`,
+          Nama: String(r.nama).trim().toUpperCase(),
+          Kelas: String(r.kelas || '').trim(),
+          Tahun: String(r.tahun || '3').trim() || '3',
+          Jantina: String(r.jantina || '').trim().toUpperCase(),
+          Unit_Beruniform: r.unitBeruniform || '',
+          Kelab_Persatuan: r.kelabPersatuan || '',
+          Sukan_Permainan: r.sukanPermainan || '',
+          Status: 'ACTIVE',
+        });
+      });
+      saveDemoT3Db(t3Db);
+      return { ok: true, result: { imported: rows.length }, timestamp: now, tahun3Data: t3Db };
+    }
 
     case 'saveLaporanAktiviti': {
       const id = data.id || `LAP_${Date.now()}`;

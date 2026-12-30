@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  GraduationCap,
   KeyRound,
   Lock,
   Plus,
@@ -35,10 +36,11 @@ import {
   resetDemoDb,
   testGasConnection,
   testKehadiranSheetConnection,
+  testTahun3SheetConnection,
   verifyAdminPasscode,
 } from '../services/api';
 import { readTransparentPng } from '../utils/imageCompress';
-import { CATEGORIES, SCHOOL_INFO, UNITS } from '../data/sksjData';
+import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS } from '../data/sksjData';
 import {
   SaveFeedbackBanner,
   SaveSubmitButton,
@@ -51,11 +53,14 @@ import PusatEksportPanel from '../components/PusatEksportPanel';
 
 export default function TetapanPage({
   db,
+  t3Db,
+  loadingT3,
   mode,
   adminUnlocked,
   onAdminUnlock,
   onAdminLock,
   onReload,
+  onReloadTahun3,
   onSaveAction,
   showToast,
 }) {
@@ -81,6 +86,12 @@ export default function TetapanPage({
   const [testingKehadiran, setTestingKehadiran] = useState(false);
   const [savingKehadiranUrl, setSavingKehadiranUrl] = useState(false);
   const [kehadiranTestInfo, setKehadiranTestInfo] = useState(null);
+  const [kehadiranT3UrlInput, setKehadiranT3UrlInput] = useState(
+    tetapan.kehadiran_t3_sheet_url || tetapan.kehadiran_t3_sheet_id || ''
+  );
+  const [testingKehadiranT3, setTestingKehadiranT3] = useState(false);
+  const [savingKehadiranT3Url, setSavingKehadiranT3Url] = useState(false);
+  const [kehadiranT3TestInfo, setKehadiranT3TestInfo] = useState(null);
   const [saving, setSaving] = useState(false);
   const [schoolFeedback, setSchoolFeedback] = useState({ status: 'idle' });
   const [gbSign, setGbSign] = useState(() => {
@@ -95,6 +106,10 @@ export default function TetapanPage({
   useEffect(() => {
     setKehadiranUrlInput(tetapan.kehadiran_sheet_url || tetapan.kehadiran_sheet_id || '');
   }, [tetapan.kehadiran_sheet_url, tetapan.kehadiran_sheet_id]);
+
+  useEffect(() => {
+    setKehadiranT3UrlInput(tetapan.kehadiran_t3_sheet_url || tetapan.kehadiran_t3_sheet_id || '');
+  }, [tetapan.kehadiran_t3_sheet_url, tetapan.kehadiran_t3_sheet_id]);
 
   useEffect(() => {
     if (Object.prototype.hasOwnProperty.call(tetapan, 'gb_signature_dataurl')) {
@@ -125,6 +140,8 @@ export default function TetapanPage({
   const [passFeedback, setPassFeedback] = useState({ status: 'idle' });
 
   // Admin Student Management state
+  const [studentCohort, setStudentCohort] = useState('tahap2'); // 'tahap2' | 'tahun3'
+  const [modalCohort, setModalCohort] = useState('tahap2');
   const [viewMode, setViewMode] = useState('semua');
   const [selectedUnit, setSelectedUnit] = useState(UNITS[0].nama);
   const [selectedKelas, setSelectedKelas] = useState('Semua');
@@ -148,6 +165,19 @@ export default function TetapanPage({
     }),
     []
   );
+  const emptyTahun3Student = useMemo(
+    () => ({
+      idMurid: '',
+      nama: '',
+      kelas: '3 Cemerlang',
+      tahun: '3',
+      jantina: 'L',
+      unitBeruniform: UNITS.find((u) => u.kategori === 'Unit Beruniform')?.nama || '',
+      kelabPersatuan: UNITS.find((u) => u.kategori === 'Kelab & Persatuan')?.nama || '',
+      sukanPermainan: UNITS.find((u) => u.kategori === 'Sukan & Permainan')?.nama || '',
+    }),
+    []
+  );
   const [studentForm, setStudentForm] = useState(emptyStudent);
 
   useEffect(() => {
@@ -162,7 +192,20 @@ export default function TetapanPage({
     });
   }, [tetapan]);
 
-  const students = db.murid || [];
+  const tahap2Students = db.murid || [];
+  const tahun3Students = t3Db?.murid || [];
+  const students = studentCohort === 'tahun3' ? tahun3Students : tahap2Students;
+  const totalManagedStudents = tahap2Students.length + tahun3Students.length;
+
+  const tahun3UnitCounts = useMemo(() => {
+    const counts = {};
+    tahun3Students.forEach((m) => {
+      [m.Unit_Beruniform, m.Kelab_Persatuan, m.Sukan_Permainan].forEach((u) => {
+        if (u) counts[u] = (counts[u] || 0) + 1;
+      });
+    });
+    return counts;
+  }, [tahun3Students]);
 
   const kelasList = useMemo(
     () => Array.from(new Set(students.map((s) => s.Kelas).filter(Boolean))).sort(),
@@ -200,7 +243,16 @@ export default function TetapanPage({
 
   useEffect(() => {
     setStudentPage(1);
-  }, [viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
+  }, [studentCohort, viewMode, selectedUnit, selectedKelas, selectedTahun, query]);
+
+  const handleSwitchCohort = (nextCohort) => {
+    if (nextCohort === studentCohort) return;
+    setStudentCohort(nextCohort);
+    setSelectedTahun('Semua');
+    setSelectedKelas('Semua');
+    setQuery('');
+    setStudentFeedback({ status: 'idle' });
+  };
 
   useEffect(() => {
     if (!showAddModal) return;
@@ -268,9 +320,12 @@ export default function TetapanPage({
 
     try {
       const isEdit = Boolean(studentForm.idMurid);
+      const isT3 = modalCohort === 'tahun3';
       const savedName = studentForm.nama.trim().toUpperCase();
       const savedKelas = studentForm.kelas.trim();
-      const res = await onSaveAction('saveMurid', { data: studentForm });
+      const actionName = isT3 ? 'saveMuridTahun3' : 'saveMurid';
+      const payloadData = isT3 ? { ...studentForm, tahun: '3' } : studentForm;
+      const res = await onSaveAction(actionName, { data: payloadData });
       if (!res || res.ok !== true) {
         throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
       }
@@ -280,11 +335,16 @@ export default function TetapanPage({
 
       setStudentFeedback({
         status: 'success',
-        detail: `${savedName}${savedKelas ? ` (${savedKelas})` : ''}${savedAt ? ` · Disahkan pada ${savedAt}` : ''}`,
+        detail: `${savedName}${savedKelas ? ` (${savedKelas})` : ''}${isT3 ? ' · Tahun 3' : ''}${savedAt ? ` · Disahkan pada ${savedAt}` : ''}`,
       });
-      showToast(isEdit ? 'Maklumat murid dikemaskini.' : 'Murid baharu ditambah.', 'success');
+      showToast(
+        isEdit
+          ? `Maklumat murid${isT3 ? ' Tahun 3' : ''} dikemaskini.`
+          : `Murid${isT3 ? ' Tahun 3' : ''} baharu ditambah.`,
+        'success'
+      );
       setShowAddModal(false);
-      setStudentForm(emptyStudent);
+      setStudentForm(isT3 ? emptyTahun3Student : emptyStudent);
     } catch (err) {
       const errMsg = err?.message || 'Gagal menyimpan maklumat murid. Sila cuba semula.';
       setStudentFeedback({ status: 'error', message: errMsg });
@@ -295,11 +355,13 @@ export default function TetapanPage({
   };
 
   const handleEditStudent = (s) => {
+    const isT3 = studentCohort === 'tahun3';
+    setModalCohort(studentCohort);
     setStudentForm({
       idMurid: s.ID_Murid,
       nama: s.Nama,
       kelas: s.Kelas,
-      tahun: String(s.Tahun || ''),
+      tahun: isT3 ? '3' : String(s.Tahun || ''),
       jantina: s.Jantina || 'L',
       unitBeruniform: s.Unit_Beruniform || '',
       kelabPersatuan: s.Kelab_Persatuan || '',
@@ -310,16 +372,17 @@ export default function TetapanPage({
   };
 
   const handleDeleteStudent = async (s) => {
+    const isT3 = studentCohort === 'tahun3';
     const ok = await confirm({
-      title: 'Padam Rekod Murid?',
-      message: `Padam murid "${s.Nama}" daripada senarai aktif?`,
+      title: isT3 ? 'Padam Rekod Murid Tahun 3?' : 'Padam Rekod Murid?',
+      message: `Padam murid "${s.Nama}" daripada senarai aktif${isT3 ? ' Koku Tahun 3' : ''}?`,
       confirmLabel: 'Padam Murid',
       variant: 'danger',
     });
     if (!ok) return;
     setDeletingId(s.ID_Murid);
     try {
-      await onSaveAction('deleteMurid', { id: s.ID_Murid });
+      await onSaveAction(isT3 ? 'deleteMuridTahun3' : 'deleteMurid', { id: s.ID_Murid });
       setStudentFeedback({ status: 'idle' });
       showToast(`Rekod ${s.Nama} dipadam.`, 'success');
     } catch (err) {
@@ -340,6 +403,7 @@ export default function TetapanPage({
         showToast('URL GAS dikosongkan — bertukar ke Mod Demo.', 'info');
       }
       await onReload(true);
+      if (onReloadTahun3) await onReloadTahun3(true);
       return;
     }
     setTesting(true);
@@ -348,6 +412,7 @@ export default function TetapanPage({
       setGasUrl(trimmed);
       showToast('Sambungan Google Apps Script berjaya. Memuat data Google Sheets...', 'success');
       await onReload(true);
+      if (onReloadTahun3) await onReloadTahun3(true);
     } catch (err) {
       showToast(`Sambungan gagal: ${err.message}`, 'error');
     } finally {
@@ -394,6 +459,48 @@ export default function TetapanPage({
       showToast(err?.message || 'Gagal menyimpan pautan Google Sheets Kehadiran.', 'error');
     } finally {
       setSavingKehadiranUrl(false);
+    }
+  };
+
+  const handleTestKehadiranT3Sheet = async () => {
+    const trimmed = kehadiranT3UrlInput.trim();
+    if (!trimmed) {
+      showToast('Sila tampal URL atau ID Google Sheets Kehadiran Tahun 3 dahulu.', 'error');
+      return;
+    }
+    setTestingKehadiranT3(true);
+    setKehadiranT3TestInfo(null);
+    try {
+      const info = await testTahun3SheetConnection(trimmed);
+      setKehadiranT3TestInfo(info);
+      showToast(
+        `Berjaya! "${info.sheetName}" disahkan (${info.unitCount} unit, ${info.executedSessions} sesi direkod).`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err?.message || 'Gagal menguji pautan Google Sheets Kehadiran Tahun 3.', 'error');
+    } finally {
+      setTestingKehadiranT3(false);
+    }
+  };
+
+  const handleSaveKehadiranT3SheetUrl = async () => {
+    if (savingKehadiranT3Url) return;
+    const trimmed = kehadiranT3UrlInput.trim();
+    setSavingKehadiranT3Url(true);
+    try {
+      await onSaveAction('saveTetapan', { data: { kehadiran_t3_sheet_url: trimmed } });
+      setKehadiranT3TestInfo(null);
+      showToast(
+        trimmed
+          ? 'Pautan Google Sheets Kehadiran Tahun 3 berjaya disimpan & disegerakkan.'
+          : 'Pautan Google Sheets Kehadiran Tahun 3 dikosongkan.',
+        'success'
+      );
+    } catch (err) {
+      showToast(err?.message || 'Gagal menyimpan pautan Google Sheets Kehadiran Tahun 3.', 'error');
+    } finally {
+      setSavingKehadiranT3Url(false);
     }
   };
 
@@ -547,6 +654,7 @@ export default function TetapanPage({
     if (!ok) return;
     resetDemoDb();
     await onReload(true);
+    if (onReloadTahun3) await onReloadTahun3(true);
     showToast('Data Mod Demo telah diset semula.', 'success');
   };
 
@@ -663,7 +771,7 @@ export default function TetapanPage({
         {/* Clean Pill Tab Strip (flex-wrap for 360px/390px mobile without right-edge clipping) */}
         <div className="flex flex-wrap items-center gap-2 pb-1">
           {[
-            { id: 'murid', label: 'Pengurusan Murid', icon: Users, count: students.length },
+            { id: 'murid', label: 'Pengurusan Murid', icon: Users, count: totalManagedStudents },
             { id: 'eksport', label: 'Pusat Eksport', icon: Download },
             { id: 'sistem', label: 'Konfigurasi Portal', icon: Settings },
           ].map((t) => {
@@ -701,9 +809,50 @@ export default function TetapanPage({
       {activeTab === 'murid' && (
         <section className="k-card overflow-hidden">
           <div className="px-5 sm:px-6 py-4 border-b border-slate-100 space-y-3.5">
+            {/* Cohort Switcher: Tahap 2 vs Koku Tahun 3 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50/90 p-0.5">
+                {[
+                  { id: 'tahap2', label: 'Tahap 2 (Tahun 4–6)', count: tahap2Students.length },
+                  { id: 'tahun3', label: 'Koku Tahun 3', count: tahun3Students.length },
+                ].map((c) => {
+                  const active = studentCohort === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => handleSwitchCohort(c.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-950'
+                      }`}
+                    >
+                      <span>{c.label}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums ${
+                          active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
+                        }`}
+                      >
+                        {c.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {studentCohort === 'tahun3' && (
+                <span className="text-[11px] font-medium text-slate-500">
+                  Tab <code className="font-mono bg-slate-100 px-1 rounded">Murid_T3</code> · Maks {TAHUN3_MAX_STUDENTS} murid/unit · Auto-segerak ke Sheets Kehadiran T3
+                </span>
+              )}
+            </div>
+
             <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="font-bold text-[16px] text-slate-950">Pengurusan senarai murid</h2>
+                <h2 className="font-bold text-[16px] text-slate-950">
+                  {studentCohort === 'tahun3' ? 'Pengurusan murid Tahun 3' : 'Pengurusan senarai murid'}
+                </h2>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#fdf2f3] text-[#a91d26] text-xs font-bold tabular-nums">
                   {filteredStudents.length}
                 </span>
@@ -752,14 +901,15 @@ export default function TetapanPage({
                 <button
                   type="button"
                   onClick={() => {
-                    setStudentForm(emptyStudent);
+                    setModalCohort(studentCohort);
+                    setStudentForm(studentCohort === 'tahun3' ? emptyTahun3Student : emptyStudent);
                     setStudentFeedback({ status: 'idle' });
                     setShowAddModal(true);
                   }}
                   className="k-btn-primary text-xs py-2 px-3.5 shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Murid</span>
+                  <span>{studentCohort === 'tahun3' ? 'Tambah Murid T3' : 'Tambah Murid'}</span>
                 </button>
               </div>
             </div>
@@ -767,24 +917,26 @@ export default function TetapanPage({
             {/* Conditional Sub-Filters (Kelas / Unit) */}
             {viewMode === 'kelas' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 max-w-xl">
-                <div>
-                  <label className="k-label">Tahun</label>
-                  <select
-                    value={selectedTahun}
-                    onChange={(e) => {
-                      setSelectedTahun(e.target.value);
-                      setSelectedKelas('Semua');
-                    }}
-                    className="k-input py-1.5 text-xs"
-                  >
-                    <option value="Semua">Semua Tahun (4, 5 &amp; 6)</option>
-                    {tahunList.map((t) => (
-                      <option key={t} value={t}>
-                        Tahun {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {studentCohort === 'tahap2' && (
+                  <div>
+                    <label className="k-label">Tahun</label>
+                    <select
+                      value={selectedTahun}
+                      onChange={(e) => {
+                        setSelectedTahun(e.target.value);
+                        setSelectedKelas('Semua');
+                      }}
+                      className="k-input py-1.5 text-xs"
+                    >
+                      <option value="Semua">Semua Tahun (4, 5 &amp; 6)</option>
+                      {tahunList.map((t) => (
+                        <option key={t} value={t}>
+                          Tahun {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="k-label">Kelas</label>
                   <select
@@ -792,9 +944,9 @@ export default function TetapanPage({
                     onChange={(e) => setSelectedKelas(e.target.value)}
                     className="k-input py-1.5 text-xs"
                   >
-                    <option value="Semua">Semua Kelas</option>
+                    <option value="Semua">Semua Kelas{studentCohort === 'tahun3' ? ' Tahun 3' : ''}</option>
                     {kelasList
-                      .filter((k) => selectedTahun === 'Semua' || k.startsWith(selectedTahun))
+                      .filter((k) => studentCohort === 'tahun3' || selectedTahun === 'Semua' || k.startsWith(selectedTahun))
                       .map((k) => (
                         <option key={k} value={k}>
                           {k}
@@ -853,7 +1005,9 @@ export default function TetapanPage({
                 {filteredStudents.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-slate-500">
-                      Tiada murid ditemui bagi tapisan ini.
+                      {studentCohort === 'tahun3' && loadingT3 && !t3Db
+                        ? 'Memuatkan senarai murid Tahun 3...'
+                        : 'Tiada murid ditemui bagi tapisan ini.'}
                     </td>
                   </tr>
                 ) : (
@@ -938,7 +1092,15 @@ export default function TetapanPage({
       )}
 
       {/* TAB 2: PUSAT EKSPORT KESELURUHAN & MENGIKUT UNIT */}
-      {activeTab === 'eksport' && <PusatEksportPanel db={db} showToast={showToast} />}
+      {activeTab === 'eksport' && (
+        <PusatEksportPanel
+          db={db}
+          t3Db={t3Db}
+          loadingT3={loadingT3}
+          onReloadTahun3={onReloadTahun3}
+          showToast={showToast}
+        />
+      )}
 
       {/* TAB 3: KONFIGURASI PORTAL */}
       {activeTab === 'sistem' && (
@@ -1128,6 +1290,114 @@ export default function TetapanPage({
                 <li>
                   Salin URL fail Google Sheets Kehadiran tersebut ke kotak di atas, klik <strong>Uji Pautan</strong>{' '}
                   dan <strong>Simpan</strong>!
+                </li>
+              </ol>
+            </div>
+          </section>
+
+          {/* External Attendance Google Sheets Connection for Koku Tahun 3 */}
+          <section className="k-card p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-[15px] text-slate-950 flex items-center gap-2">
+                  <GraduationCap className="w-4 h-4 text-[#a91d26]" />
+                  <span>Pautan Google Sheets Kehadiran Koku Tahun 3 (Maks {TAHUN3_MAX_STUDENTS} Murid/Unit)</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Fail Google Sheets kehadiran berasingan khusus untuk murid Tahun 3 (16 unit sama, tarikh takwim disegerak
+                  dari Tahap 2). Data murid &amp; RPH Tahun 3 disimpan dalam tab{' '}
+                  <code className="font-mono bg-slate-100 px-1 rounded">Murid_T3</code> dan{' '}
+                  <code className="font-mono bg-slate-100 px-1 rounded">RPH_T3</code> pada Sheets Induk.
+                </p>
+              </div>
+              {t3Db?.kehadiranMeta?.connected && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Aktif · {t3Db.kehadiranMeta.sheetName || 'Disambung'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={kehadiranT3UrlInput}
+                onChange={(e) => setKehadiranT3UrlInput(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/.../edit atau ID fail Tahun 3"
+                className="k-input font-mono text-xs flex-1"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={testingKehadiranT3 || savingKehadiranT3Url}
+                  onClick={handleTestKehadiranT3Sheet}
+                  className="k-btn-secondary text-xs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${testingKehadiranT3 ? 'animate-spin' : ''}`} />
+                  <span>{testingKehadiranT3 ? 'Menguji...' : 'Uji Pautan'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingKehadiranT3Url || testingKehadiranT3}
+                  onClick={handleSaveKehadiranT3SheetUrl}
+                  className="k-btn-primary text-xs"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingKehadiranT3Url ? 'Menyimpan...' : 'Simpan'}</span>
+                </button>
+              </div>
+            </div>
+
+            {kehadiranT3TestInfo && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Disahkan: <strong>{kehadiranT3TestInfo.sheetName}</strong> · {kehadiranT3TestInfo.unitCount} unit
+                  ditemui · {kehadiranT3TestInfo.executedSessions} sesi direkod · Takwim:{' '}
+                  {kehadiranT3TestInfo.hasTakwim ? 'Ada' : 'Tiada'}. Klik <strong>Simpan</strong> untuk aktifkan.
+                </span>
+                <a
+                  href={kehadiranT3TestInfo.sheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-emerald-800 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Buka Sheets T3</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 text-xs text-slate-600 space-y-1.5 leading-relaxed">
+              <div className="font-semibold text-slate-900">
+                Langkah Jana Buku Kerja Google Sheets Kehadiran Tahun 3 (16 Unit · Maks {TAHUN3_MAX_STUDENTS} Murid):
+              </div>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>
+                  Cipta 1 fail Google Sheets baharu (cth: <strong>KOKU360_KEHADIRAN_T3_SKSJ_2027</strong>) menggunakan
+                  akaun Google yang sama dengan Sheets Induk.
+                </li>
+                <li>
+                  Buka <strong>Extensions → Apps Script</strong>, tampal keseluruhan kod daripada{' '}
+                  <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                    gas/KehadiranTahun3Sheet.gs
+                  </code>{' '}
+                  dan simpan.
+                </li>
+                <li>
+                  Jalankan fungsi{' '}
+                  <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                    setupKehadiranTahun3Workbook
+                  </code>{' '}
+                  (bina 16 tab unit maks {TAHUN3_MAX_STUDENTS} murid + auto-segerak Takwim Tahap 2 + kunci sel),
+                  kemudian jalankan{' '}
+                  <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                    syncMuridTahun3FromMaster
+                  </code>{' '}
+                  selepas mengisi tab <code className="font-mono bg-white px-1 rounded border border-slate-200">Murid_T3</code>.
+                </li>
+                <li>
+                  Tampal URL Google Sheets Tahun 3 ke kotak di atas, klik <strong>Uji Pautan</strong> dan{' '}
+                  <strong>Simpan</strong>!
                 </li>
               </ol>
             </div>
@@ -1373,7 +1643,11 @@ export default function TetapanPage({
           >
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-bold text-[15px] text-slate-950">
-                {studentForm.idMurid ? 'Kemaskini Maklumat Murid' : 'Tambah Murid Baharu'}
+                {studentForm.idMurid
+                  ? `Kemaskini Maklumat Murid${modalCohort === 'tahun3' ? ' Tahun 3' : ''}`
+                  : modalCohort === 'tahun3'
+                    ? 'Tambah Murid Tahun 3 Baharu'
+                    : 'Tambah Murid Baharu'}
               </h3>
               <button
                 type="button"
@@ -1405,12 +1679,16 @@ export default function TetapanPage({
                     value={studentForm.kelas}
                     onChange={(e) => {
                       const val = e.target.value;
-                      const autoTahun = (val.match(/^[456]/) || [''])[0];
-                      setStudentForm((prev) => ({
-                        ...prev,
-                        kelas: val,
-                        tahun: autoTahun || prev.tahun,
-                      }));
+                      if (modalCohort === 'tahun3') {
+                        setStudentForm((prev) => ({ ...prev, kelas: val, tahun: '3' }));
+                      } else {
+                        const autoTahun = (val.match(/^[456]/) || [''])[0];
+                        setStudentForm((prev) => ({
+                          ...prev,
+                          kelas: val,
+                          tahun: autoTahun || prev.tahun,
+                        }));
+                      }
                     }}
                     className="k-input"
                   />
@@ -1422,15 +1700,24 @@ export default function TetapanPage({
                 </div>
                 <div>
                   <label className="k-label">Tahun</label>
-                  <select
-                    value={studentForm.tahun}
-                    onChange={(e) => setStudentForm({ ...studentForm, tahun: e.target.value })}
-                    className="k-input"
-                  >
-                    <option value="4">4</option>
-                    <option value="5">5</option>
-                    <option value="6">6</option>
-                  </select>
+                  {modalCohort === 'tahun3' ? (
+                    <input
+                      type="text"
+                      readOnly
+                      value="3"
+                      className="k-input bg-slate-50 text-slate-600 font-semibold"
+                    />
+                  ) : (
+                    <select
+                      value={studentForm.tahun}
+                      onChange={(e) => setStudentForm({ ...studentForm, tahun: e.target.value })}
+                      className="k-input"
+                    >
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                    </select>
+                  )}
                 </div>
                 <div>
                   <label className="k-label">Jantina</label>
@@ -1448,23 +1735,36 @@ export default function TetapanPage({
                 { key: 'unitBeruniform', label: 'Unit Beruniform', cat: 'Unit Beruniform' },
                 { key: 'kelabPersatuan', label: 'Kelab & Persatuan', cat: 'Kelab & Persatuan' },
                 { key: 'sukanPermainan', label: 'Sukan & Permainan', cat: 'Sukan & Permainan' },
-              ].map((cfg) => (
-                <div key={cfg.key}>
-                  <label className="k-label">{cfg.label}</label>
-                  <select
-                    value={studentForm[cfg.key]}
-                    onChange={(e) => setStudentForm({ ...studentForm, [cfg.key]: e.target.value })}
-                    className="k-input"
-                  >
-                    <option value="">-- Tiada --</option>
-                    {UNITS.filter((u) => u.kategori === cfg.cat).map((u) => (
-                      <option key={u.id} value={u.nama}>
-                        {u.nama}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+              ].map((cfg) => {
+                const selectedVal = studentForm[cfg.key];
+                const curUnitCount = modalCohort === 'tahun3' && selectedVal ? (tahun3UnitCounts[selectedVal] || 0) : 0;
+                const nearLimit = modalCohort === 'tahun3' && !studentForm.idMurid && curUnitCount >= TAHUN3_MAX_STUDENTS;
+                return (
+                  <div key={cfg.key}>
+                    <label className="k-label">{cfg.label}</label>
+                    <select
+                      value={selectedVal}
+                      onChange={(e) => setStudentForm({ ...studentForm, [cfg.key]: e.target.value })}
+                      className="k-input"
+                    >
+                      <option value="">-- Tiada --</option>
+                      {UNITS.filter((u) => u.kategori === cfg.cat).map((u) => (
+                        <option key={u.id} value={u.nama}>
+                          {u.nama}
+                          {modalCohort === 'tahun3'
+                            ? ` (${tahun3UnitCounts[u.nama] || 0}/${TAHUN3_MAX_STUDENTS})`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {nearLimit && (
+                      <p className="text-[11px] font-medium text-amber-700 mt-1">
+                        Perhatian: Unit ini sudah mencapai {curUnitCount}/{TAHUN3_MAX_STUDENTS} murid Tahun 3.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
               {studentFeedback.status !== 'idle' && (
                 <SaveFeedbackBanner
                   status={studentFeedback.status}

@@ -6,14 +6,15 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  GraduationCap,
   Loader2,
   Medal,
   Network,
   Trophy,
   Users,
 } from 'lucide-react';
-import { CATEGORIES, SCHOOL_INFO, UNITS } from '../data/sksjData';
-import { fetchUnitAttendance } from '../services/api';
+import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS } from '../data/sksjData';
+import { fetchTahun3UnitAttendance, fetchUnitAttendance } from '../services/api';
 import { prepareIframeDownloadPopup } from '../utils/downloadHelper';
 import {
   exportAjkAllUnitsPdf,
@@ -39,19 +40,27 @@ import {
   exportStudentsExcel,
 } from '../utils/exportExcel';
 
-export default function PusatEksportPanel({ db, showToast }) {
+const T3_PDF_OPTIONS = { cohortLabel: 'Kokurikulum Tahun 3', filePrefix: 'T3' };
+
+export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3, showToast }) {
   const tetapan = db.tetapan || {};
   const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
   const minP = Math.min(15, Math.max(1, Number(tetapan.min_perjumpaan || 12)));
 
+  const [cohort, setCohort] = useState('tahap2'); // 'tahap2' | 'tahun3'
   const [busyKey, setBusyKey] = useState('');
   const [fullYearProgress, setFullYearProgress] = useState(0);
   const [unitCatFilter, setUnitCatFilter] = useState('Semua');
   const fullYearCacheRef = useRef(null);
+  const fullYearT3CacheRef = useRef(null);
 
   useEffect(() => {
     fullYearCacheRef.current = null;
   }, [db]);
+
+  useEffect(() => {
+    fullYearT3CacheRef.current = null;
+  }, [t3Db]);
 
   const students = db.murid || [];
   const kehadiranSesi = db.kehadiranSesi || [];
@@ -61,6 +70,36 @@ export default function PusatEksportPanel({ db, showToast }) {
   const laporanAktiviti = db.laporanAktiviti || [];
   const penyertaanList = db.penyertaan || [];
   const pertandinganList = db.pertandingan || [];
+
+  const t3Students = t3Db?.murid || [];
+  const t3KehadiranSesi = t3Db?.kehadiranSesi || [];
+  const t3Rphs = t3Db?.rph || [];
+
+  const t3SummaryCounts = useMemo(() => {
+    const rphUnits = new Set(t3Rphs.map((r) => r.Unit).filter(Boolean)).size;
+    const attUnits = new Set(t3KehadiranSesi.map((s) => s.Unit).filter(Boolean)).size;
+    return { rphUnits, attUnits };
+  }, [t3Rphs, t3KehadiranSesi]);
+
+  const t3UnitDataMap = useMemo(() => {
+    const map = {};
+    UNITS.forEach((u) => {
+      const members = t3Students
+        .filter(
+          (m) =>
+            m.Unit_Beruniform === u.nama ||
+            m.Kelab_Persatuan === u.nama ||
+            m.Sukan_Permainan === u.nama
+        )
+        .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
+      const sessions = t3KehadiranSesi.filter((s) => s.Unit === u.nama);
+      const rphs = t3Rphs
+        .filter((r) => r.Unit === u.nama)
+        .sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
+      map[u.nama] = { members, sessions, rphs };
+    });
+    return map;
+  }, [t3Students, t3KehadiranSesi, t3Rphs]);
 
   const summaryCounts = useMemo(() => {
     const rphUnits = new Set(allRphs.map((r) => r.Unit).filter(Boolean)).size;
@@ -223,10 +262,518 @@ export default function PusatEksportPanel({ db, showToast }) {
     }
   };
 
+  const collectFullYearTahun3AttendanceData = async () => {
+    if (fullYearT3CacheRef.current) return fullYearT3CacheRef.current;
+
+    const allSessions = [];
+    const allMatrixRows = [];
+    let completed = 0;
+    setFullYearProgress(0);
+
+    const queue = [...UNITS];
+    const worker = async () => {
+      while (queue.length > 0) {
+        const u = queue.shift();
+        if (!u) return;
+        const data = await fetchTahun3UnitAttendance(u.nama, false, t3Db);
+        if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
+        if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
+          allMatrixRows.push(...data.matrix);
+        } else {
+          (t3UnitDataMap[u.nama]?.members || []).forEach((m) => {
+            allMatrixRows.push({
+              Key_ID: `${m.ID_Murid}__T3_${u.nama}`,
+              ID_Murid: m.ID_Murid,
+              Nama: m.Nama,
+              Kelas: m.Kelas,
+              Kategori: u.kategori,
+              Unit: u.nama,
+              Jumlah_Hadir: 0,
+              Jumlah_Sesi: 0,
+            });
+          });
+        }
+        completed++;
+        setFullYearProgress(completed);
+      }
+    };
+
+    await Promise.all(Array.from({ length: 4 }, () => worker()));
+    const result = { allSessions, allMatrixRows };
+    fullYearT3CacheRef.current = result;
+    return result;
+  };
+
+  const handleFullYearTahun3AttendanceExport = async (type) => {
+    if (busyKey) return;
+    const key = `t3-att-full-${type}`;
+    const popup = prepareIframeDownloadPopup();
+    setBusyKey(key);
+    try {
+      const { allSessions, allMatrixRows } = await collectFullYearTahun3AttendanceData();
+      if (type === 'pdf') {
+        await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, tetapan, popup, T3_PDF_OPTIONS);
+      } else {
+        await exportAttendanceFullYearExcel(
+          `Kehadiran_Penuh_Koku_T3_SKSJ_${sesi}`,
+          UNITS,
+          allMatrixRows,
+          allSessions,
+          minP,
+          popup
+        );
+      }
+      showToast(
+        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh Tahun 3 (16 Unit) berjaya dijana.`,
+        'success'
+      );
+    } catch (err) {
+      try {
+        popup?.close();
+      } catch {}
+      showToast(err?.message || 'Gagal menjana eksport penuh Tahun 3.', 'error');
+    } finally {
+      setBusyKey('');
+      setFullYearProgress(0);
+    }
+  };
+
+  const handleTahun3UnitAttendanceExport = async (u, type) => {
+    if (busyKey) return;
+    const key = `t3-unit-att-${u.id}-${type}`;
+    const popup = prepareIframeDownloadPopup();
+    setBusyKey(key);
+    try {
+      const data = await fetchTahun3UnitAttendance(u.nama, false, t3Db);
+      const sessions = Array.isArray(data?.sessions) ? data.sessions : t3UnitDataMap[u.nama]?.sessions || [];
+      const matrix =
+        Array.isArray(data?.matrix) && data.matrix.length > 0
+          ? data.matrix
+          : (t3UnitDataMap[u.nama]?.members || []).map((m) => ({
+              Key_ID: `${m.ID_Murid}__T3_${u.nama}`,
+              ID_Murid: m.ID_Murid,
+              Nama: m.Nama,
+              Kelas: m.Kelas,
+              Kategori: u.kategori,
+              Unit: u.nama,
+              Jumlah_Hadir: 0,
+              Jumlah_Sesi: 0,
+            }));
+      if (type === 'pdf') {
+        await exportAttendanceUnitPdf(u.nama, sessions, matrix, tetapan, popup, T3_PDF_OPTIONS);
+      } else {
+        await exportAttendanceExcel(`Kehadiran_T3_${u.singkatan}_${sesi}`, matrix, `T3 ${u.nama}`, popup);
+      }
+      showToast(
+        `${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Tahun 3 (${u.nama}) berjaya dijana.`,
+        'success'
+      );
+    } catch (err) {
+      try {
+        popup?.close();
+      } catch {}
+      showToast(err?.message || 'Gagal menjana fail eksport Tahun 3.', 'error');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   const isBusy = Boolean(busyKey);
 
   return (
     <div className="space-y-6">
+      {/* Cohort Switcher for Pusat Eksport */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+          {[
+            { id: 'tahap2', label: 'Tahap 2 (Tahun 4–6)' },
+            { id: 'tahun3', label: 'Koku Tahun 3' },
+          ].map((c) => {
+            const active = cohort === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  setCohort(c.id);
+                  if (c.id === 'tahun3' && !t3Db && onReloadTahun3) {
+                    onReloadTahun3(false);
+                  }
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+              >
+                {c.id === 'tahun3' && <GraduationCap className="w-3.5 h-3.5" />}
+                <span>{c.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {cohort === 'tahun3' ? (
+        loadingT3 && !t3Db ? (
+          <div className="k-card p-12 flex flex-col items-center justify-center gap-2 text-slate-500">
+            <Loader2 className="w-5 h-5 animate-spin text-[#a91d26]" />
+            <span className="text-xs font-medium">Memuatkan data eksport Koku Tahun 3...</span>
+          </div>
+        ) : (
+          <>
+            {/* BAHAGIAN 1 (TAHUN 3): EKSPORT KESELURUHAN */}
+            <section className="space-y-3.5">
+              <div>
+                <div className="k-eyebrow">Admin Sahaja · Fail Gabungan Koku Tahun 3</div>
+                <h2 className="font-display font-bold text-base sm:text-lg text-slate-950 mt-0.5">
+                  Eksport Keseluruhan Koku Tahun 3 (Semua {UNITS.length} Unit)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Himpunan rekod Kehadiran, RPH &amp; Laporan Mingguan dan Senarai Murid Tahun 3 Sesi {sesi}.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {/* 1. Kehadiran Penuh Tahun 3 */}
+                <div className="k-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-[#fdf2f3] text-[#a91d26] flex items-center justify-center shrink-0">
+                      <ClipboardCheck className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold text-sm text-slate-950">Kehadiran Tahun 3 (16 Unit)</h3>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
+                          {t3KehadiranSesi.length} sesi · {t3SummaryCounts.attUnits}/{UNITS.length} unit
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Rumusan kehadiran murid &amp; guru Koku Tahun 3 bagi kesemua 16 unit.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleFullYearTahun3AttendanceExport('pdf')}
+                      className="k-btn-primary text-xs py-2 px-3"
+                    >
+                      {busyKey === 't3-att-full-pdf' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {busyKey === 't3-att-full-pdf'
+                          ? `Menjana PDF (${fullYearProgress}/${UNITS.length})...`
+                          : 'PDF Penuh (T3)'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleFullYearTahun3AttendanceExport('excel')}
+                      className="k-btn-secondary text-xs py-2 px-3"
+                    >
+                      {busyKey === 't3-att-full-excel' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                      ) : (
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                      )}
+                      <span>
+                        {busyKey === 't3-att-full-excel'
+                          ? `Menjana Excel (${fullYearProgress}/${UNITS.length})...`
+                          : 'Excel Penuh (T3)'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2. RPH & Laporan Tahun 3 */}
+                <div className="k-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                      <BookOpen className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold text-sm text-slate-950">RPH &amp; Laporan Tahun 3</h3>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
+                          {t3Rphs.length} RPH · {t3SummaryCounts.rphUnits}/{UNITS.length} unit
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Jadual rumusan status RPH Tahun 3 diikuti kompilasi penuh setiap helaian RPH yang direkodkan.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      disabled={isBusy || t3Rphs.length === 0}
+                      onClick={() =>
+                        runExport(
+                          't3-rph-all',
+                          () => exportRphAllUnitsPdf(UNITS, t3Rphs, tetapan, T3_PDF_OPTIONS),
+                          'PDF Kompilasi RPH Tahun 3 Semua Unit berjaya dijana.'
+                        )
+                      }
+                      className="k-btn-primary text-xs py-2 px-3"
+                    >
+                      {busyKey === 't3-rph-all' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>{busyKey === 't3-rph-all' ? 'Menjana PDF...' : 'PDF RPH T3 Semua Unit'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. Senarai Murid Tahun 3 */}
+                <div className="k-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+                      <Users className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold text-sm text-slate-950">Senarai Murid Tahun 3</h3>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
+                          {t3Students.length} murid aktif
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Senarai penuh murid Tahun 3 ikut 16 unit, semua kelas (PDF), atau data lengkap Excel.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      disabled={isBusy || t3Students.length === 0}
+                      onClick={() =>
+                        runExport(
+                          't3-murid-units',
+                          () => exportStudentListAllUnitsPdf(UNITS, t3Students, tetapan, T3_PDF_OPTIONS),
+                          'PDF Senarai Ahli Tahun 3 Semua 16 Unit berjaya dijana.'
+                        )
+                      }
+                      className="k-btn-primary text-xs py-2 px-3"
+                    >
+                      {busyKey === 't3-murid-units' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>PDF Ikut 16 Unit</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || t3Students.length === 0}
+                      onClick={() =>
+                        runExport(
+                          't3-murid-all-pdf',
+                          () =>
+                            exportStudentListPdf(
+                              'SENARAI PENUH MURID KOKURIKULUM TAHUN 3',
+                              `SEMUA KELAS TAHUN 3 · SESI ${sesi}`,
+                              [...t3Students].sort((a, b) =>
+                                `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`)
+                              ),
+                              tetapan,
+                              'kelas'
+                            ),
+                          'PDF Senarai Penuh Murid Tahun 3 berjaya dijana.'
+                        )
+                      }
+                      className="k-btn-secondary text-xs py-2 px-3"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#a91d26]" />
+                      <span>PDF Semua</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || t3Students.length === 0}
+                      onClick={() =>
+                        runExport(
+                          't3-murid-all-excel',
+                          () =>
+                            exportStudentsExcel(
+                              `Senarai_Murid_Koku_T3_SKSJ_${sesi}`,
+                              [...t3Students].sort((a, b) =>
+                                `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`)
+                              )
+                            ),
+                          'Excel Senarai Penuh Murid Tahun 3 berjaya dijana.'
+                        )
+                      }
+                      className="k-btn-secondary text-xs py-2 px-3"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Excel</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* BAHAGIAN 2 (TAHUN 3): EKSPORT MENGIKUT UNIT */}
+            <section className="k-card overflow-hidden">
+              <div className="px-5 sm:px-6 py-4 border-b border-slate-100 space-y-3">
+                <div>
+                  <h2 className="font-bold text-[15px] text-slate-950">
+                    Eksport Mengikut Unit Tahun 3 ({visibleUnits.length} Unit)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Muat turun Kehadiran, Kompilasi RPH penuh dan Senarai Ahli Tahun 3 bagi setiap unit.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'Semua', label: `Semua (${UNITS.length})` },
+                    ...CATEGORIES.map((c) => ({
+                      id: c.id,
+                      label: `${c.label} (${UNITS.filter((u) => u.kategori === c.id).length})`,
+                    })),
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setUnitCatFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        unitCatFilter === tab.id
+                          ? 'bg-[#a91d26] text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {visibleUnits.map((u) => {
+                  const info = t3UnitDataMap[u.nama] || { members: [], sessions: [], rphs: [] };
+                  const attPdfKey = `t3-unit-att-${u.id}-pdf`;
+                  const attXlsKey = `t3-unit-att-${u.id}-excel`;
+                  const rphKey = `t3-unit-rph-${u.id}`;
+                  const ahliKey = `t3-unit-ahli-${u.id}`;
+
+                  return (
+                    <div
+                      key={u.id}
+                      className="px-5 sm:px-6 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-slate-950">{u.nama}</span>
+                          <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            {u.kategori}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500 tabular-nums">
+                          <span>
+                            Ahli T3: <strong className="text-slate-700">{info.members.length}/{TAHUN3_MAX_STUDENTS}</strong>
+                          </span>
+                          <span>
+                            Sesi Hadir: <strong className="text-slate-700">{info.sessions.length}/{minP}</strong>
+                          </span>
+                          <span>
+                            RPH T3: <strong className="text-slate-700">{info.rphs.length}/{minP}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleTahun3UnitAttendanceExport(u, 'pdf')}
+                          className="k-btn-secondary text-xs py-1.5 px-2.5"
+                        >
+                          {busyKey === attPdfKey ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#a91d26]" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 text-[#a91d26]" />
+                          )}
+                          <span>Hadir PDF</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleTahun3UnitAttendanceExport(u, 'excel')}
+                          className="k-btn-secondary text-xs py-1.5 px-2.5"
+                        >
+                          {busyKey === attXlsKey ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                          ) : (
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                          )}
+                          <span>Hadir Excel</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy || info.rphs.length === 0}
+                          onClick={() =>
+                            runExport(
+                              rphKey,
+                              () => exportRphCompilationPdf(u.nama, info.rphs, tetapan, T3_PDF_OPTIONS),
+                              `PDF Kompilasi RPH Tahun 3 (${u.nama}) berjaya dijana.`
+                            )
+                          }
+                          className="k-btn-secondary text-xs py-1.5 px-2.5"
+                        >
+                          {busyKey === rphKey ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                          ) : (
+                            <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                          )}
+                          <span>RPH ({info.rphs.length})</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy || info.members.length === 0}
+                          onClick={() =>
+                            runExport(
+                              ahliKey,
+                              () =>
+                                exportStudentListPdf(
+                                  'SENARAI NAMA AHLI UNIT (KOKURIKULUM TAHUN 3)',
+                                  `${u.nama} (${u.kategori}) · TAHUN 3 · SESI ${sesi}`,
+                                  info.members,
+                                  tetapan,
+                                  'unit'
+                                ),
+                              `PDF Senarai Ahli Tahun 3 (${u.nama}) berjaya dijana.`
+                            )
+                          }
+                          className="k-btn-secondary text-xs py-1.5 px-2.5"
+                        >
+                          {busyKey === ahliKey ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-700" />
+                          ) : (
+                            <Users className="w-3.5 h-3.5 text-indigo-700" />
+                          )}
+                          <span>Ahli</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        )
+      ) : (
+        <>
       {/* BAHAGIAN 1: EKSPORT KESELURUHAN SEMUA UNIT */}
       <section className="space-y-3.5">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -890,6 +1437,8 @@ export default function PusatEksportPanel({ db, showToast }) {
           })}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

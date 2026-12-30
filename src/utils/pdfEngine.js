@@ -243,11 +243,12 @@ function drawSignatureRow(doc, startY, leftTitle, leftName, leftRole, rightTitle
  * 1. RPH & LAPORAN AKTIVITI MINGGUAN (11 MEDAN TEPAT RASMI SKSJ — TANPA GAMBAR)
  * ============================================================================ */
 
-async function renderRphOnCurrentPage(doc, rph, tetapan) {
+async function renderRphOnCurrentPage(doc, rph, tetapan, options = {}) {
+  const cohortTag = options.cohortLabel ? ` · ${String(options.cohortLabel).toUpperCase()}` : '';
   const startY = await drawFormalHeader(
     doc,
     'RANCANGAN PENGAJARAN HARIAN & LAPORAN AKTIVITI MINGGUAN',
-    `${rph.Unit || ''} · SESI ${tetapan.sesi || SCHOOL_INFO.sesi}`,
+    `${rph.Unit || ''}${cohortTag} · SESI ${tetapan.sesi || SCHOOL_INFO.sesi}`,
     tetapan
   );
 
@@ -293,27 +294,30 @@ async function renderRphOnCurrentPage(doc, rph, tetapan) {
   );
 }
 
-export async function exportRphSinglePdf(rph, tetapan = {}) {
+export async function exportRphSinglePdf(rph, tetapan = {}, options = {}) {
   const popup = prepareIframeDownloadPopup();
   try {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    await renderRphOnCurrentPage(doc, rph, tetapan);
-    addPageFooters(doc, `RPH & Laporan Mingguan · ${rph.Unit} (P${rph.Perjumpaan})`);
+    await renderRphOnCurrentPage(doc, rph, tetapan, options);
+    const cohortSuffix = options.cohortLabel ? ` · ${options.cohortLabel}` : '';
+    addPageFooters(doc, `RPH & Laporan Mingguan${cohortSuffix} · ${rph.Unit} (P${rph.Perjumpaan})`);
     const cleanUnit = sanitizeFilename(rph.Unit || 'Unit');
-    await savePdfDoc(doc, `RPH_${cleanUnit}_P${rph.Perjumpaan}_${tetapan.sesi || '2027'}.pdf`, popup);
+    const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
+    await savePdfDoc(doc, `RPH_${prefix}${cleanUnit}_P${rph.Perjumpaan}_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
   }
 }
 
-export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}) {
+export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}, options = {}) {
   const popup = prepareIframeDownloadPopup();
   try {
     const sorted = [...rphList].sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
     const pageW = doc.internal.pageSize.getWidth();
     const logo = await getLogoAsset();
+    const cohortUpper = options.cohortLabel ? String(options.cohortLabel).toUpperCase() : '';
 
     // Muka Depan Kompilasi Rasmi
     doc.setDrawColor(0, 0, 0);
@@ -343,7 +347,12 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}) {
     doc.text('& LAPORAN AKTIVITI MINGGUAN', pageW / 2, 106, { align: 'center' });
 
     doc.setFontSize(13);
-    doc.text(`UNIT: ${String(unitName).toUpperCase()}`, pageW / 2, 118, { align: 'center' });
+    doc.text(
+      `UNIT: ${String(unitName).toUpperCase()}${cohortUpper ? ` (${cohortUpper})` : ''}`,
+      pageW / 2,
+      118,
+      { align: 'center' }
+    );
     doc.setFontSize(10.5);
     doc.text(
       `SESI PERSEKOLAHAN ${tetapan.sesi || SCHOOL_INFO.sesi}  ·  JUMLAH PERJUMPAAN: ${sorted.length}`,
@@ -370,28 +379,33 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}) {
     // Setiap RPH pada muka surat berasingan
     for (const rph of sorted) {
       doc.addPage();
-      await renderRphOnCurrentPage(doc, rph, tetapan);
+      await renderRphOnCurrentPage(doc, rph, tetapan, options);
     }
 
-    addPageFooters(doc, `Kompilasi RPH Sesi ${tetapan.sesi || '2027'} · ${unitName}`);
+    const cohortSuffix = options.cohortLabel ? ` (${options.cohortLabel})` : '';
+    addPageFooters(doc, `Kompilasi RPH Sesi ${tetapan.sesi || '2027'}${cohortSuffix} · ${unitName}`);
     const cleanUnit = sanitizeFilename(unitName);
-    await savePdfDoc(doc, `Kompilasi_RPH_${cleanUnit}_Sesi_${tetapan.sesi || '2027'}.pdf`, popup);
+    const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
+    await savePdfDoc(doc, `Kompilasi_RPH_${prefix}${cleanUnit}_Sesi_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
   }
 }
 
-export async function exportRphAllUnitsPdf(unitsList, allRphs = [], tetapan = {}) {
+export async function exportRphAllUnitsPdf(unitsList, allRphs = [], tetapan = {}, options = {}) {
   const popup = prepareIframeDownloadPopup();
   try {
     const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
     const minP = Math.max(1, Number(tetapan?.min_perjumpaan || SCHOOL_INFO.minPerjumpaan || 12));
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const cohortUpper = options.cohortLabel ? String(options.cohortLabel).toUpperCase() : '';
 
     const startY = await drawFormalHeader(
       doc,
-      'KOMPILASI PENUH RPH & LAPORAN MINGGUAN SEMUA UNIT',
+      cohortUpper
+        ? `KOMPILASI PENUH RPH & LAPORAN MINGGUAN (${cohortUpper})`
+        : 'KOMPILASI PENUH RPH & LAPORAN MINGGUAN SEMUA UNIT',
       `SEMUA UNIT KOKURIKULUM · SESI PERSEKOLAHAN ${sesi} · JUMLAH RPH: ${allRphs.length}`,
       tetapan
     );
@@ -431,12 +445,14 @@ export async function exportRphAllUnitsPdf(unitsList, allRphs = [], tetapan = {}
         .sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
       for (const rph of uRphs) {
         doc.addPage('a4', 'portrait');
-        await renderRphOnCurrentPage(doc, rph, tetapan);
+        await renderRphOnCurrentPage(doc, rph, tetapan, options);
       }
     }
 
-    addPageFooters(doc, `Kompilasi Penuh RPH Semua Unit · SK Subang Jaya (Sesi ${sesi})`);
-    await savePdfDoc(doc, `Kompilasi_RPH_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
+    const cohortSuffix = options.cohortLabel ? ` (${options.cohortLabel})` : '';
+    const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
+    addPageFooters(doc, `Kompilasi Penuh RPH Semua Unit${cohortSuffix} · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Kompilasi_RPH_${prefix}Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
@@ -447,7 +463,7 @@ export async function exportRphAllUnitsPdf(unitsList, allRphs = [], tetapan = {}
  * 2. REKOD KEHADIRAN (EKSPORT UNIT & EKSPORT PENUH HUJUNG TAHUN)
  * ============================================================================ */
 
-async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, tetapan, isFirstUnit = true) {
+async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, tetapan, isFirstUnit = true, options = {}) {
   if (!isFirstUnit) doc.addPage('a4', 'landscape');
   const sortedSessions = [...sessions].sort((a, b) => Number(a.Perjumpaan) - Number(b.Perjumpaan));
   const minP = Math.max(1, Number(tetapan?.min_perjumpaan || SCHOOL_INFO.minPerjumpaan || 12));
@@ -460,11 +476,14 @@ async function renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, te
   }, minP);
   const maxP = Math.min(15, Math.max(minP, maxPFromMatrix, ...sortedSessions.map((s) => Number(s.Perjumpaan || 0))));
   const cols = Array.from({ length: maxP }, (_, i) => `P${i + 1}`);
+  const cohortUpper = options.cohortLabel ? String(options.cohortLabel).toUpperCase() : '';
 
   const startY = await drawFormalHeader(
     doc,
-    'REKOD KEHADIRAN KOKURIKULUM MURID & GURU',
-    `UNIT: ${unitName} · SESI ${tetapan.sesi || SCHOOL_INFO.sesi} · PERJUMPAAN DILAKSANAKAN: ${sortedSessions.length}`,
+    cohortUpper
+      ? `REKOD KEHADIRAN ${cohortUpper} (MURID & GURU)`
+      : 'REKOD KEHADIRAN KOKURIKULUM MURID & GURU',
+    `UNIT: ${unitName}${cohortUpper ? ` · ${cohortUpper}` : ''} · SESI ${tetapan.sesi || SCHOOL_INFO.sesi} · PERJUMPAAN DILAKSANAKAN: ${sortedSessions.length}`,
     tetapan
   );
 
@@ -560,15 +579,18 @@ export async function exportAttendanceUnitPdf(
   sessions,
   matrixRows,
   tetapan = {},
-  existingPopup = null
+  existingPopup = null,
+  options = {}
 ) {
   const popup = existingPopup || prepareIframeDownloadPopup();
   try {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
-    await renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, tetapan, true);
-    addPageFooters(doc, `Rekod Kehadiran Sesi ${tetapan.sesi || '2027'} · ${unitName}`);
+    await renderAttendanceUnitPages(doc, unitName, sessions, matrixRows, tetapan, true, options);
+    const cohortSuffix = options.cohortLabel ? ` (${options.cohortLabel})` : '';
+    addPageFooters(doc, `Rekod Kehadiran Sesi ${tetapan.sesi || '2027'}${cohortSuffix} · ${unitName}`);
     const clean = sanitizeFilename(unitName);
-    await savePdfDoc(doc, `Kehadiran_${clean}_${tetapan.sesi || '2027'}.pdf`, popup);
+    const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
+    await savePdfDoc(doc, `Kehadiran_${prefix}${clean}_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
@@ -580,17 +602,21 @@ export async function exportAttendanceFullYearPdf(
   allSessions,
   allMatrixRows,
   tetapan = {},
-  existingPopup = null
+  existingPopup = null,
+  options = {}
 ) {
   const popup = existingPopup || prepareIframeDownloadPopup();
   try {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
     const minP = Math.max(1, Number(tetapan?.min_perjumpaan || SCHOOL_INFO.minPerjumpaan || 12));
+    const cohortUpper = options.cohortLabel ? String(options.cohortLabel).toUpperCase() : '';
 
     // Muka Surat 1: Rumusan Kehadiran Penuh Hujung Tahun Semua 16 Unit
     const startY = await drawFormalHeader(
       doc,
-      'RUMUSAN PENUH KEHADIRAN KOKURIKULUM HUJUNG TAHUN',
+      cohortUpper
+        ? `RUMUSAN PENUH KEHADIRAN ${cohortUpper} HUJUNG TAHUN`
+        : 'RUMUSAN PENUH KEHADIRAN KOKURIKULUM HUJUNG TAHUN',
       `SEMUA UNIT KOKURIKULUM · SESI PERSEKOLAHAN ${tetapan.sesi || SCHOOL_INFO.sesi}`,
       tetapan
     );
@@ -623,11 +649,13 @@ export async function exportAttendanceFullYearPdf(
       const uSessions = allSessions.filter((s) => s.Unit === u.nama);
       const uMatrix = allMatrixRows.filter((r) => r.Unit === u.nama);
       if (uSessions.length === 0 && uMatrix.length === 0) continue;
-      await renderAttendanceUnitPages(doc, u.nama, uSessions, uMatrix, tetapan, false);
+      await renderAttendanceUnitPages(doc, u.nama, uSessions, uMatrix, tetapan, false, options);
     }
 
-    addPageFooters(doc, `Rekod Kehadiran Penuh Tahunan · SK Subang Jaya (${tetapan.sesi || '2027'})`);
-    await savePdfDoc(doc, `Kehadiran_Penuh_Koku_SKSJ_${tetapan.sesi || '2027'}.pdf`, popup);
+    const cohortSuffix = options.cohortLabel ? ` (${options.cohortLabel})` : '';
+    const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
+    addPageFooters(doc, `Rekod Kehadiran Penuh Tahunan${cohortSuffix} · SK Subang Jaya (${tetapan.sesi || '2027'})`);
+    await savePdfDoc(doc, `Kehadiran_Penuh_Koku_${prefix}SKSJ_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
@@ -1979,15 +2007,18 @@ export async function exportStudentListPdf(title, subtitle, students, tetapan = 
   }
 }
 
-export async function exportStudentListAllUnitsPdf(unitsList, students = [], tetapan = {}) {
+export async function exportStudentListAllUnitsPdf(unitsList, students = [], tetapan = {}, options = {}) {
   const popup = prepareIframeDownloadPopup();
   try {
     const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const cohortUpper = options.cohortLabel ? String(options.cohortLabel).toUpperCase() : '';
 
     const startY = await drawFormalHeader(
       doc,
-      'SENARAI AHLI KOKURIKULUM MENGIKUT SEMUA UNIT',
+      cohortUpper
+        ? `SENARAI AHLI ${cohortUpper} MENGIKUT SEMUA UNIT`
+        : 'SENARAI AHLI KOKURIKULUM MENGIKUT SEMUA UNIT',
       `SEMUA 16 UNIT · SESI PERSEKOLAHAN ${sesi} · JUMLAH MURID AKTIF: ${students.length}`,
       tetapan
     );
@@ -2034,7 +2065,9 @@ export async function exportStudentListAllUnitsPdf(unitsList, students = [], tet
       doc.addPage('a4', 'portrait');
       const uStartY = await drawFormalHeader(
         doc,
-        'SENARAI NAMA AHLI UNIT KOKURIKULUM',
+        cohortUpper
+          ? `SENARAI NAMA AHLI UNIT (${cohortUpper})`
+          : 'SENARAI NAMA AHLI UNIT KOKURIKULUM',
         `${u.nama} (${u.kategori}) · SESI ${sesi} · ${members.length} MURID`,
         tetapan
       );
@@ -2069,8 +2102,10 @@ export async function exportStudentListAllUnitsPdf(unitsList, students = [], tet
       );
     }
 
-    addPageFooters(doc, `Senarai Ahli Semua 16 Unit · SK Subang Jaya (Sesi ${sesi})`);
-    await savePdfDoc(doc, `Senarai_Ahli_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
+    const cohortSuffix = options.cohortLabel ? ` (${options.cohortLabel})` : '';
+    const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
+    addPageFooters(doc, `Senarai Ahli Semua 16 Unit${cohortSuffix} · SK Subang Jaya (Sesi ${sesi})`);
+    await savePdfDoc(doc, `Senarai_Ahli_${prefix}Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
     try { popup?.close(); } catch {}
     throw err;
