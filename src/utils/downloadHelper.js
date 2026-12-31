@@ -62,12 +62,29 @@ export function prepareIframeDownloadPopup() {
  * Blob dicipta terus di dalam konteks tab baharu (yang bebas daripada sandbox melalui
  * `allow-popups-to-escape-sandbox`) lalu dicetuskan muat turun automatik dengan nama fail sebenar!
  */
+let lastDownloadFilename = '';
+let lastDownloadTs = 0;
+const DUPLICATE_DOWNLOAD_COOLDOWN_MS = 1200;
+
 export async function triggerBlobDownload(blob, rawFilename, options = {}) {
   const { extension = '', existingPopup = null } = options;
   let filename = sanitizeFilename(rawFilename);
   if (extension && !filename.toLowerCase().endsWith(extension.toLowerCase())) {
     filename += extension;
   }
+
+  // Sekat muat turun fail berganda akibat double-click pantas (<1.2s) bagi fail PDF/Excel ringan
+  const now = Date.now();
+  if (filename === lastDownloadFilename && now - lastDownloadTs < DUPLICATE_DOWNLOAD_COOLDOWN_MS) {
+    if (existingPopup && !existingPopup.closed) {
+      try {
+        existingPopup.close();
+      } catch {}
+    }
+    return filename;
+  }
+  lastDownloadFilename = filename;
+  lastDownloadTs = now;
 
   const inIframe = isEmbeddedInIframe();
 

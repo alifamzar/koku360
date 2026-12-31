@@ -179,31 +179,6 @@ export default function KehadiranPage({
   const isExternalConnected = Boolean(
     kehadiranMeta.connected || activeUnitDetail?.source === 'external_sheet'
   );
-  const canExportUnit =
-    matrix.length > 0 &&
-    !unitError &&
-    (!isExternalConnected || Boolean(activeUnitDetail)) &&
-    !loadingUnit &&
-    !refreshingAll;
-
-  const handleUnitExport = async (type) => {
-    if (exportingRef.current || exportingType || !canExportUnit) return;
-    exportingRef.current = true;
-    setExportingType(type);
-    try {
-      if (type === 'pdf') {
-        await exportAttendanceUnitPdf(selectedUnit, sessions, matrix, db.tetapan);
-      } else {
-        await exportAttendanceExcel(`Kehadiran_${selectedUnit}_${db.tetapan?.sesi || '2027'}`, matrix, selectedUnit);
-      }
-      showToast?.(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${selectedUnit} berjaya dijana.`, 'success');
-    } catch (err) {
-      showToast?.(err?.message || 'Gagal menjana fail kehadiran.', 'error');
-    } finally {
-      exportingRef.current = false;
-      setExportingType('');
-    }
-  };
   const sheetDirectUrl =
     activeUnitDetail?.sheetUrl ||
     kehadiranMeta.unitLinks?.[selectedUnit]?.url ||
@@ -256,6 +231,36 @@ export default function KehadiranPage({
   }, [activeUnitDetail, unitStudentsFallback, selectedUnit, unitMeta.kategori]);
 
   const teachers = activeUnitDetail?.teachers || [];
+
+  const canExportUnit =
+    matrix.length > 0 &&
+    !unitError &&
+    (!isExternalConnected || Boolean(activeUnitDetail)) &&
+    !loadingUnit &&
+    !refreshingAll;
+
+  const handleUnitExport = async (type) => {
+    if (exportingRef.current || exportingType || !canExportUnit) return;
+    exportingRef.current = true;
+    setExportingType(type);
+    try {
+      if (type === 'pdf') {
+        await exportAttendanceUnitPdf(selectedUnit, sessions, matrix, db.tetapan);
+      } else {
+        await exportAttendanceExcel(
+          `Kehadiran_${selectedUnit}_${db.tetapan?.sesi || '2027'}`,
+          matrix,
+          selectedUnit
+        );
+      }
+      showToast?.(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${selectedUnit} berjaya dijana.`, 'success');
+    } catch (err) {
+      showToast?.(err?.message || 'Gagal menjana fail kehadiran.', 'error');
+    } finally {
+      exportingRef.current = false;
+      setExportingType('');
+    }
+  };
 
   const unitTakwimRows = useMemo(() => {
     const catList = db.takwim?.[unitMeta.kategori] || [];
