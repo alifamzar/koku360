@@ -116,11 +116,18 @@ export async function triggerBlobDownload(blob, rawFilename, options = {}) {
             `<script>var a=document.getElementById('dl');if(a)a.click();</script></body></html>`
         );
         popup.document.close();
+        try {
+          popup.addEventListener('beforeunload', () => {
+            try {
+              popup.URL.revokeObjectURL(popupUrl);
+            } catch {}
+          });
+        } catch {}
         setTimeout(() => {
           try {
             popup.URL.revokeObjectURL(popupUrl);
           } catch {}
-        }, 120000);
+        }, 600000);
         return filename;
       } catch {
         try {

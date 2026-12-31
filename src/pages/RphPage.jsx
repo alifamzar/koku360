@@ -94,6 +94,13 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
     );
   }, [db.kehadiranSesi, selectedUnit, perjumpaan]);
 
+  const linkedTakwim = useMemo(() => {
+    const list = db.takwim?.[unitMeta.kategori] || [];
+    return list.find((item) => Number(item.perjumpaan) === Number(perjumpaan)) || null;
+  }, [db.takwim, unitMeta.kategori, perjumpaan]);
+
+  const exportingPdfRef = useRef(false);
+
   useEffect(() => {
     const nextKey = `${selectedUnit}__${perjumpaan}`;
     const keyChanged = activeKeyRef.current !== nextKey;
@@ -104,6 +111,7 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
       ? `${linkedAttendance.Hadir_Murid}/${linkedAttendance.Jumlah_Murid}`
       : '';
     const attendanceGuru = linkedAttendance?.Jumlah_Guru || '';
+    const fallbackDate = linkedAttendance?.Tarikh || linkedTakwim?.tarikh || getTodayLocalIso();
 
     if (existingRph) {
       const attTime = linkedAttendance?.Kemaskini ? Date.parse(linkedAttendance.Kemaskini) : NaN;
@@ -114,7 +122,7 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
         (Number.isNaN(rphTime) || attTime > rphTime);
 
       setForm({
-        tarikh: existingRph.Tarikh || linkedAttendance?.Tarikh || getTodayLocalIso(),
+        tarikh: existingRph.Tarikh || fallbackDate,
         masa: normalizeMasa(existingRph.Masa || linkedAttendance?.Masa, DEFAULT_MASA),
         tempat: existingRph.Tempat || linkedAttendance?.Tempat || '',
         kehadiranAhli: attendanceIsNewer
@@ -133,7 +141,7 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
       });
     } else {
       setForm({
-        tarikh: linkedAttendance?.Tarikh || getTodayLocalIso(),
+        tarikh: fallbackDate,
         masa: normalizeMasa(linkedAttendance?.Masa, DEFAULT_MASA),
         tempat: linkedAttendance?.Tempat || '',
         kehadiranAhli: attendanceAhli,
@@ -147,7 +155,7 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
         disahkanOleh: defaultPkKoku,
       });
     }
-  }, [selectedUnit, perjumpaan, existingRph, linkedAttendance, defaultPkKoku, unitRphs]);
+  }, [selectedUnit, perjumpaan, existingRph, linkedAttendance, linkedTakwim, defaultPkKoku, unitRphs]);
 
   // Reset status pengesahan hanya apabila tukar unit atau nombor perjumpaan
   useEffect(() => {
@@ -304,7 +312,12 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
   };
 
   const handleDownloadCurrentPdf = async () => {
-    if (exportingPdf) return;
+    if (exportingPdfRef.current || exportingPdf) return;
+    if (!existingRph && !String(form.tajuk || '').trim()) {
+      showToast('Sila isi sekurang-kurangnya Tajuk RPH sebelum memuat turun PDF.', 'error');
+      return;
+    }
+    exportingPdfRef.current = true;
     setExportingPdf(true);
     const payload = {
       Unit: selectedUnit,
@@ -328,22 +341,25 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
     } catch (err) {
       showToast(err?.message || 'Gagal menjana PDF RPH.', 'error');
     } finally {
+      exportingPdfRef.current = false;
       setExportingPdf(false);
     }
   };
 
   const handleDownloadCompilation = async () => {
-    if (exportingPdf) return;
+    if (exportingPdfRef.current || exportingPdf) return;
     if (unitRphs.length === 0) {
       showToast(`Belum ada RPH disimpan bagi unit ${selectedUnit}.`, 'error');
       return;
     }
+    exportingPdfRef.current = true;
     setExportingPdf(true);
     try {
       await exportRphCompilationPdf(selectedUnit, unitRphs, tetapan);
     } catch (err) {
       showToast(err?.message || 'Gagal menjana kompilasi PDF RPH.', 'error');
     } finally {
+      exportingPdfRef.current = false;
       setExportingPdf(false);
     }
   };
@@ -443,9 +459,9 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
           </div>
 
           {existingRph && (
-            <button type="button" onClick={handleDelete} disabled={saving} className="k-btn-danger">
+            <button type="button" onClick={handleDelete} disabled={saving || deleting} className="k-btn-danger">
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Padam RPH</span>
+              <span>{deleting ? 'Memadam...' : 'Padam RPH'}</span>
             </button>
           )}
         </div>
@@ -698,12 +714,15 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
                         type="button"
                         disabled={exportingPdf}
                         onClick={async () => {
+                          if (exportingPdfRef.current) return;
+                          exportingPdfRef.current = true;
                           setExportingPdf(true);
                           try {
                             await exportRphSinglePdf(r, tetapan);
                           } catch (err) {
                             showToast(err?.message || 'Gagal menjana PDF RPH.', 'error');
                           } finally {
+                            exportingPdfRef.current = false;
                             setExportingPdf(false);
                           }
                         }}
@@ -732,7 +751,7 @@ export default function RphPage({ db, initialUnit, onSaveAction, showToast, onDi
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={exportingPdf}
+            disabled={exportingPdf || (!existingRph && !String(form.tajuk || '').trim())}
             onClick={handleDownloadCurrentPdf}
             className="k-btn-secondary text-xs py-2 px-3.5"
           >

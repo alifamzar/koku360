@@ -5,11 +5,29 @@
  */
 export function compressImageFile(file, maxDimension = 1200, quality = 0.78) {
   return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error('Fail gambar tidak ditemui.'));
+      return;
+    }
+    const nameLower = String(file.name || '').toLowerCase();
+    const mimeLower = String(file.type || '').toLowerCase();
+    if (nameLower.endsWith('.heic') || nameLower.endsWith('.heif') || mimeLower.includes('heic') || mimeLower.includes('heif')) {
+      reject(new Error('Format HEIC/HEIF daripada iPhone tidak disokong pelayar ini. Sila pilih JPEG atau PNG (atau tukar tetapan kamera kepada Most Compatible).'));
+      return;
+    }
+    if (file.size && file.size > 25 * 1024 * 1024) {
+      reject(new Error('Saiz gambar melebihi had 25 MB. Sila pilih gambar yang lebih kecil.'));
+      return;
+    }
+    if (mimeLower && !mimeLower.startsWith('image/')) {
+      reject(new Error('Fail dipilih bukan imej yang sah (hanya JPEG, PNG atau WebP dibenarkan).'));
+      return;
+    }
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca fail gambar.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar tidak disokong.'));
+      img.onerror = () => reject(new Error('Format gambar tidak disokong. Sila guna format JPEG atau PNG.'));
       img.onload = () => {
         let { width, height } = img;
         if (!width || !height) {
@@ -37,6 +55,9 @@ export function compressImageFile(file, maxDimension = 1200, quality = 0.78) {
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        // Lepaskan memori kanvas segera (penting untuk telefon Android RAM rendah)
+        canvas.width = 0;
+        canvas.height = 0;
         resolve(dataUrl);
       };
       img.src = reader.result;

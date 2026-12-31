@@ -407,27 +407,47 @@ export function getDriveImagePreviewUrl(url) {
 /**
  * Muat turun semula foto OPR daripada Google Drive sebagai data:image/... base64 melalui GAS
  * supaya PDF Laporan Aktiviti yang dieksport semula daripada rekod tersimpan sentiasa lengkap bergambar.
+ * Mengekalkan indeks 1-ke-1 dengan input `urls` (slot gagal = '') dan hanya menghantar URL Drive jauh ke GAS
+ * (imej base64 tempatan tidak dihantar berulang kali ke pelayan!).
  */
 export async function resolveDriveImages(urls = []) {
   const list = Array.isArray(urls) ? urls.filter(Boolean).slice(0, 4) : [];
   if (list.length === 0) return [];
-  const hasRemote = list.some((src) => typeof src === 'string' && !src.startsWith('data:image/'));
-  if (!hasRemote) return list;
+  const remoteEntries = [];
+  list.forEach((src, idx) => {
+    if (typeof src === 'string' && !src.startsWith('data:image/')) {
+      remoteEntries.push({ idx, url: src });
+    }
+  });
+  if (remoteEntries.length === 0) return list;
+
+  const output = list.map((src) =>
+    typeof src === 'string' && src.startsWith('data:image/') ? src : ''
+  );
 
   const gasUrl = getGasUrl();
   if (!gasUrl) {
-    return list.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
+    return output;
   }
 
   try {
-    const json = await postReadAction(gasUrl, { action: 'resolveDriveImages', urls: list }, 25000);
+    const json = await postReadAction(
+      gasUrl,
+      { action: 'resolveDriveImages', urls: remoteEntries.map((e) => e.url) },
+      28000
+    );
     if (json && json.ok === true && Array.isArray(json.images)) {
-      return json.images.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
+      remoteEntries.forEach((entry, rIdx) => {
+        const val = json.images[rIdx];
+        if (typeof val === 'string' && val.startsWith('data:image/')) {
+          output[entry.idx] = val;
+        }
+      });
     }
   } catch {
-    // Jatuh balik selamat jika pelayan lama belum menyokong resolveDriveImages
+    // Kekalkan slot local data:image/ dan biar slot jauh kosong supaya pemanggil dapat kesan gambar hilang
   }
-  return list.filter((src) => typeof src === 'string' && src.startsWith('data:image/'));
+  return output;
 }
 
 /**
@@ -501,10 +521,11 @@ export async function postAction(action, payload = {}) {
   };
 
   // Auto-retry sehingga 2 kali dengan backoff + jitter jika pelayan GAS sibuk (LockService)
+  const requestTimeoutMs = action === 'saveLaporanAktiviti' ? 55000 : 35000;
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 35000);
+    const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
     try {
       const res = await fetch(gasUrl, {
         method: 'POST',
@@ -1002,6 +1023,19 @@ async function runDemoMutation(action, payload) {
         throw new Error('Kata laluan Admin semasa tidak tepat.');
       }
       db.tetapan.admin_passcode = String(payload.newPasscode || '').trim();
+      result = { updated: true };
+      break;
+    }
+
+    case 'changePortalPasscode': {
+      const nextPin = String(payload.newPasscode || '').trim();
+      if (nextPin.length < 4) {
+        throw new Error('Kata laluan guru baharu mestilah sekurang-kurangnya 4 aksara.');
+      }
+      if (db.tetapan?.admin_passcode && nextPin === String(db.tetapan.admin_passcode).trim()) {
+        throw new Error('Kata laluan guru mestilah berbeza daripada kata laluan Admin.');
+      }
+      db.tetapan.portal_passcode = nextPin;
       result = { updated: true };
       break;
     }

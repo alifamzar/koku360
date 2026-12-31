@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Users, X } from 'lucide-react';
 import { JAWATAN_AJK_TEMPLATE, SCHOOL_INFO } from '../data/sksjData';
 
@@ -201,11 +201,13 @@ function YearOrgTree({ tahun, byKey }) {
 export default function CartaOrganisasiModal({ open, onClose, record, tetapan = {}, onExportPdf }) {
   const [selectedYear, setSelectedYear] = useState('semua');
   const [exportingPdf, setExportingPdf] = useState(false);
+  const exportingPdfRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       setSelectedYear('semua');
       setExportingPdf(false);
+      exportingPdfRef.current = false;
     }
   }, [open, record?.Unit]);
 
@@ -349,11 +351,13 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
                 type="button"
                 disabled={exportingPdf}
                 onClick={async () => {
-                  if (exportingPdf) return;
+                  if (exportingPdfRef.current || exportingPdf) return;
+                  exportingPdfRef.current = true;
                   setExportingPdf(true);
                   try {
                     await onExportPdf(selectedYear);
                   } finally {
+                    exportingPdfRef.current = false;
                     setExportingPdf(false);
                   }
                 }}

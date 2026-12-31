@@ -724,6 +724,7 @@ export default function App() {
                     onReloadTahun3={loadTahun3Data}
                     onSaveAction={handleSaveAction}
                     showToast={showToast}
+                    onDirtyChange={handleDirtyChange}
                   />
                 )}
               </Suspense>
@@ -766,24 +767,34 @@ export default function App() {
         })}
       </nav>
 
-      {/* Clean Toast Notification (z-40 supaya TIDAK menutupi modal z-[60] atau ConfirmDialog z-[70]) */}
+      {/* Clean Toast Notification (di bahagian atas kanan supaya TIDAK menutupi butang tindakan baris jadual atau bar navigasi bawah) */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-5 inset-x-4 sm:inset-x-auto sm:right-5 z-40 sm:max-w-sm pointer-events-none">
+        <div className="fixed top-16 lg:top-4 inset-x-4 sm:inset-x-auto sm:right-5 z-40 sm:max-w-sm pointer-events-none">
           <div
-            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center gap-2.5 ${
+            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center justify-between gap-2.5 ${
               toast.type === 'error'
                 ? 'bg-[#7a1219] text-white border-[#a91d26]'
                 : 'bg-[#141c2b] text-white border-slate-700'
             }`}
           >
-            {toast.type === 'error' ? (
-              <XCircle className="w-4 h-4 text-rose-300 shrink-0" />
-            ) : toast.type === 'info' ? (
-              <Info className="w-4 h-4 text-sky-300 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            )}
-            <span>{toast.message}</span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              {toast.type === 'error' ? (
+                <XCircle className="w-4 h-4 text-rose-300 shrink-0" />
+              ) : toast.type === 'info' ? (
+                <Info className="w-4 h-4 text-sky-300 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              )}
+              <span>{toast.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Tutup notifikasi"
+              className="p-0.5 rounded-md text-white/70 hover:text-white hover:bg-white/10 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
 import { CATEGORIES, UNITS } from '../data/sksjData';
 import { exportStudentListPdf } from '../utils/pdfEngine';
@@ -14,6 +14,7 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
   const [query, setQuery] = useState('');
   const [pageIdx, setPageIdx] = useState(1);
   const [exportingType, setExportingType] = useState('');
+  const exportingRef = useRef(false);
 
   useEffect(() => {
     if (initialUnit) {
@@ -329,6 +330,8 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
             type="button"
             disabled={filtered.length === 0 || Boolean(exportingType)}
             onClick={async () => {
+              if (exportingRef.current || exportingType) return;
+              exportingRef.current = true;
               setExportingType('pdf');
               try {
                 await exportStudentListPdf(
@@ -341,6 +344,7 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
               } catch (err) {
                 showToast?.(err?.message || 'Gagal menjana PDF senarai murid.', 'error');
               } finally {
+                exportingRef.current = false;
                 setExportingType('');
               }
             }}
@@ -357,12 +361,15 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
             type="button"
             disabled={filtered.length === 0 || Boolean(exportingType)}
             onClick={async () => {
+              if (exportingRef.current || exportingType) return;
+              exportingRef.current = true;
               setExportingType('excel');
               try {
                 await exportStudentsExcel(`Senarai_Murid_${exportSubtitle}`, filtered);
               } catch (err) {
                 showToast?.(err?.message || 'Gagal menjana Excel senarai murid.', 'error');
               } finally {
+                exportingRef.current = false;
                 setExportingType('');
               }
             }}

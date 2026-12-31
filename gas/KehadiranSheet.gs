@@ -90,54 +90,181 @@ function onOpen() {
     .addItem('2. Bina / Format Semula Semua Tab (16 Unit + Takwim)', 'setupKehadiranWorkbook')
     .addItem('3. Kemas Kini Pautan & Ringkasan API', 'buildRingkasanAndDashboard_')
     .addSeparator()
-    .addItem('4. Kunci Ketat Sel (Guru Hanya Boleh Tick & Isi Nama Guru)', 'applySheetProtections')
+    .addItem('4. Kosongkan 1 Sesi Unit Semasa (Reset P1–P15)', 'resetSessionColumnPrompt')
+    .addItem('5. Kunci Ketat Sel (Guru Hanya Boleh Tick & Isi Nama Guru)', 'applySheetProtections')
     .addToUi();
 }
 
 /**
+ * Baca sesi aktif & min perjumpaan terkini daripada tab Tetapan Sheets Induk (jika boleh dicapai).
+ */
+function loadMasterConfig_() {
+  if (!MASTER_SHEET_ID) return;
+  try {
+    var masterSs = SpreadsheetApp.openById(MASTER_SHEET_ID);
+    var tetapan = masterSs.getSheetByName('Tetapan');
+    if (!tetapan || tetapan.getLastRow() <= 1) return;
+    var rows = tetapan.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      var k = String(rows[i][0] || '').trim();
+      var v = String(rows[i][1] || '').trim();
+      if (k === 'sesi' && v) SESI_AKTIF = v;
+      if (k === 'min_perjumpaan' && Number(v) > 0) MIN_PERJUMPAAN = Number(v);
+    }
+  } catch (e) {}
+}
+
+/**
+ * Menu keselamatan PC: kosongkan satu lajur sesi P1..P15 dengan pengesahan berganda
+ * (berguna jika sesi akan datang tertanda HADIR SEMUA secara tidak sengaja).
+ */
+function resetSessionColumnPrompt() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getActiveSheet();
+  var ui = SpreadsheetApp.getUi();
+  if (!UNIT_TAB_SET[sheet.getName()]) {
+    ui.alert('Sila buka salah satu tab Unit Kokurikulum dahulu sebelum menjalankan fungsi ini.');
+    return;
+  }
+  var resp = ui.prompt(
+    'Kosongkan Sesi Kehadiran (' + sheet.getName() + ')',
+    'Masukkan nombor perjumpaan (1 hingga 15) yang hendak dikosongkan semua tanda murid:',
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (resp.getSelectedButton() !== ui.Button.OK) return;
+  var pNum = Number(String(resp.getResponseText() || '').trim());
+  if (!pNum || pNum < 1 || pNum > 15) {
+    ui.alert('Nombor perjumpaan tidak sah. Sila masukkan angka antara 1 hingga 15.');
+    return;
+  }
+  var confirm = ui.alert(
+    'Pengesahan Padam Tanda P' + pNum,
+    'Adakah anda pasti hendak mengosongkan SEMUA tanda kehadiran murid bagi ' + sheet.getName() + ' (Perjumpaan ' + pNum + ')?',
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  var col = COL_P_START + pNum - 1;
+  sheet.getRange(ROW_STUDENT_START, col, MAX_STUDENTS, 1).setValue(false);
+  sheet.getRange(ROW_TRIGGER_ALL_H, col).setValue(false);
+  SpreadsheetApp.flush();
+  ss.toast('Tanda kehadiran murid ' + sheet.getName() + ' (P' + pNum + ') telah dikosongkan.', 'Koku360 Kehadiran', 6);
+}
+
+/**
  * ============================================================================
- * SIMPLE TRIGGER: CHECKBOX PEMICU HADIR SEMUA (TELEFON & LAPTOP!)
+ * SIMPLE TRIGGER: CHECKBOX PEMICU HADIR SEMUA & KAWALAN MISCLICK (TELEFON & PC!)
  * ============================================================================
- * Berfungsi terus dalam aplikasi Google Sheets Android/iOS & pelayar PC
- * TANPA perlu guru menekan sebarang kebenaran (Authorize)!
+ * 1. Dilindungi DocumentLock supaya double-tap / 2 guru serentak tidak bertindih.
+ * 2. Menyekat misclick pada baris kosong (kolum Nama C kosong) dengan reset automatik.
+ * 3. Melindungi sesi yang sudah mempunyai rekod kehadiran daripada tertimpa oleh klik
+ *    tersasar pada HADIR SEMUA (E3:S3).
  */
 function onEdit(e) {
   if (!e || !e.range) return;
-  if (e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
   var sheet = e.range.getSheet();
   var unitMeta = UNIT_TAB_SET[sheet.getName()];
   if (!unitMeta) return;
 
-  var row = e.range.getRow();
-  var col = e.range.getColumn();
+  var startRow = e.range.getRow();
+  var startCol = e.range.getColumn();
+  var numRows = e.range.getNumRows();
+  var numCols = e.range.getNumColumns();
 
-  // Hanya bertindak balas pada Baris 3 (HADIR SEMUA) di kolum E..S (P1..P15)
-  if (row !== ROW_TRIGGER_ALL_H || col < COL_P_START || col > COL_P_END) {
+  // Jika tampalan/seretan berbilang sel menyentuh Baris 3 (HADIR SEMUA), pulihkan Baris 3 ke FALSE
+  if (numRows !== 1 || numCols !== 1) {
+    if (startRow <= ROW_TRIGGER_ALL_H && startRow + numRows - 1 >= ROW_TRIGGER_ALL_H) {
+      var cFrom = Math.max(COL_P_START, startCol);
+      var cTo = Math.min(COL_P_END, startCol + numCols - 1);
+      if (cTo >= cFrom) {
+        sheet.getRange(ROW_TRIGGER_ALL_H, cFrom, 1, cTo - cFrom + 1).setValue(false);
+      }
+    }
     return;
   }
 
+  var row = startRow;
+  var col = startCol;
+  if (col < COL_P_START || col > COL_P_END) return;
+
+  // A. Kawalan Misclick Baris Kosong (Murid E7:S136 atau Guru E140:S151 tanpa nama di Kolum C)
+  var isStudentCell = row >= ROW_STUDENT_START && row <= ROW_STUDENT_END;
+  var isTeacherCell = row >= ROW_TEACHER_START && row <= ROW_TEACHER_END;
+  if (isStudentCell || isTeacherCell) {
+    if (e.value !== 'TRUE' && e.range.getValue() !== true) return;
+    var rowName = String(sheet.getRange(row, 3).getValue() || '').trim();
+    if (!rowName) {
+      e.range.setValue(false);
+      try {
+        e.source.toast('Baris kosong tanpa nama tidak boleh ditanda hadir.', 'Koku360 Kehadiran', 4);
+      } catch (tErr) {}
+    }
+    return;
+  }
+
+  // B. Pemicu 1-Klik Baris 3 (HADIR SEMUA)
+  if (row !== ROW_TRIGGER_ALL_H) return;
   if (e.value !== 'TRUE' && e.range.getValue() !== true) return;
 
-  var names = sheet.getRange(ROW_STUDENT_START, 3, MAX_STUDENTS, 1).getValues();
-  var updated = [];
-  var countAffected = 0;
+  var lock = LockService.getDocumentLock();
+  if (!lock.tryLock(5000)) {
+    e.range.setValue(false);
+    try {
+      e.source.toast('Sila tunggu sebentar — guru lain sedang mengemas kini kehadiran.', 'Koku360 Kehadiran', 4);
+    } catch (lErr) {}
+    return;
+  }
 
-  for (var i = 0; i < MAX_STUDENTS; i++) {
-    var hasName = String(names[i][0] || '').trim() !== '';
-    if (hasName) {
-      updated.push([true]);
-      countAffected++;
-    } else {
-      updated.push([false]);
+  try {
+    var pNum = col - COL_P_START + 1;
+    var names = sheet.getRange(ROW_STUDENT_START, 3, MAX_STUDENTS, 1).getValues();
+    var currentCol = sheet.getRange(ROW_STUDENT_START, col, MAX_STUDENTS, 1).getValues();
+
+    var existingTrueCount = 0;
+    var updated = [];
+    var countAffected = 0;
+
+    for (var i = 0; i < MAX_STUDENTS; i++) {
+      var hasName = String(names[i][0] || '').trim() !== '';
+      var isAlreadyChecked = currentCol[i][0] === true || String(currentCol[i][0]).toUpperCase() === 'TRUE';
+      if (hasName) {
+        if (isAlreadyChecked) existingTrueCount++;
+        updated.push([true]);
+        countAffected++;
+      } else {
+        updated.push([false]);
+      }
     }
-  }
 
-  if (countAffected > 0) {
-    sheet.getRange(ROW_STUDENT_START, col, MAX_STUDENTS, 1).setValues(updated);
-  }
+    // Lindungi sesi yang SUDAH ada rekod tanda (elak klik tersasar menimpa rekod murid TH!)
+    if (existingTrueCount > 0) {
+      e.range.setValue(false);
+      try {
+        e.source.toast(
+          'P' + pNum + ' sudah mempunyai ' + existingTrueCount + ' murid bertanda hadir. HADIR SEMUA hanya untuk sesi kosong bagi mengelak rekod TH terpadam.',
+          'Perlindungan Misclick Koku360',
+          7
+        );
+      } catch (wErr) {}
+      return;
+    }
 
-  // Nyahtanda semula kotak pemicu supaya sedia untuk klik seterusnya
-  e.range.setValue(false);
+    if (countAffected > 0) {
+      sheet.getRange(ROW_STUDENT_START, col, MAX_STUDENTS, 1).setValues(updated);
+      try {
+        e.source.toast(
+          'P' + pNum + ': ' + countAffected + ' murid ditanda HADIR. Sila buang tanda bagi murid tidak hadir (TH).',
+          'Koku360 Kehadiran',
+          5
+        );
+      } catch (okErr) {}
+    }
+
+    // Nyahtanda semula kotak pemicu supaya sedia untuk klik seterusnya
+    e.range.setValue(false);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -148,6 +275,7 @@ function onEdit(e) {
 function setupKehadiranWorkbook() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('Sila jalankan skrip ini dari dalam fail Google Sheets.');
+  loadMasterConfig_();
 
   // 1. Bina tab TAKWIM
   buildTakwimSheet_(ss);
@@ -229,6 +357,7 @@ function syncMuridFromMaster() {
 
   var totalAdded = 0;
   var totalUpdated = 0;
+  var totalRemoved = 0;
 
   KOKU_UNITS.forEach(function (unit) {
     var sheet = ss.getSheetByName(unit.tab);
@@ -242,15 +371,34 @@ function syncMuridFromMaster() {
         return a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama);
       });
 
+    var activeIdSet = {};
+    var activeNameSet = {};
+    unitStudents.forEach(function (stu) {
+      if (stu.id) activeIdSet[stu.id] = true;
+      activeNameSet[stu.nama.toUpperCase()] = true;
+    });
+
     var existingRange = sheet.getRange(ROW_STUDENT_START, 2, MAX_STUDENTS, 3);
     var existing = existingRange.getValues();
     var idRowMap = {};
     var nameRowMap = {};
     var lastOccupiedIdx = -1;
+    var rowsToClearChecks = [];
 
+    // 1. Bersihkan murid yang telah dipadam / berpindah unit daripada Master (in-place tanpa anjak baris!)
     for (var r = 0; r < MAX_STUDENTS; r++) {
       var exId = String(existing[r][0] || '').trim();
       var exName = String(existing[r][1] || '').trim().toUpperCase();
+      if (!exId && !exName) continue;
+      var stillMember = (exId && activeIdSet[exId]) || (!exId && exName && activeNameSet[exName]);
+      if (!stillMember) {
+        existing[r][0] = '';
+        existing[r][1] = '';
+        existing[r][2] = '';
+        rowsToClearChecks.push(r);
+        totalRemoved++;
+        continue;
+      }
       if (exId) idRowMap[exId] = r;
       if (exName) {
         nameRowMap[exName] = r;
@@ -288,6 +436,7 @@ function syncMuridFromMaster() {
           existing[targetSlot][0] = stu.id;
           existing[targetSlot][1] = stu.nama;
           existing[targetSlot][2] = stu.kelas;
+          rowsToClearChecks.push(targetSlot);
           lastOccupiedIdx = Math.max(lastOccupiedIdx, targetSlot);
           totalAdded++;
         }
@@ -295,17 +444,20 @@ function syncMuridFromMaster() {
     });
 
     existingRange.setValues(existing);
+    rowsToClearChecks.forEach(function (rIdx) {
+      sheet.getRange(ROW_STUDENT_START + rIdx, COL_P_START, 1, 15).setValue(false);
+    });
   });
 
   SpreadsheetApp.flush();
   try {
     ss.toast(
-      'Segerak murid selesai! Ditambah: ' + totalAdded + ' slot · Dikemaskini: ' + totalUpdated + ' slot merentas 16 unit.',
+      'Segerak murid selesai! Ditambah: ' + totalAdded + ' · Dikemaskini: ' + totalUpdated + ' · Dikeluarkan: ' + totalRemoved + ' merentas 16 unit.',
       'Koku360 Kehadiran',
       8
     );
   } catch (err) {}
-  return { added: totalAdded, updated: totalUpdated, masterCount: activeStudents.length };
+  return { added: totalAdded, updated: totalUpdated, removed: totalRemoved, masterCount: activeStudents.length };
 }
 
 /**
@@ -383,7 +535,21 @@ function applySheetProtections() {
 
 function buildTakwimSheet_(ss) {
   var sheet = ss.getSheetByName('TAKWIM') || ss.insertSheet('TAKWIM');
-  var hasExistingDates = sheet.getLastRow() >= 4 && String(sheet.getRange('B4').getValue() || '').trim() !== '';
+  // Semak ketiga-tiga blok tarikh (UB B4:B18, KP F4:F18, SP J4:J18) supaya tarikh KP/SP tidak terpadam jika B4 kosong
+  var hasExistingDates = false;
+  if (sheet.getLastRow() >= 4 && sheet.getLastColumn() >= 10) {
+    var checkVals = sheet.getRange(4, 1, Math.min(15, sheet.getLastRow() - 3), 10).getValues();
+    for (var ti = 0; ti < checkVals.length; ti++) {
+      if (
+        String(checkVals[ti][1] || '').trim() !== '' ||
+        String(checkVals[ti][5] || '').trim() !== '' ||
+        String(checkVals[ti][9] || '').trim() !== ''
+      ) {
+        hasExistingDates = true;
+        break;
+      }
+    }
+  }
 
   sheet.setTabColor('#141c2b');
   ensureDimensions_(sheet, 22, 11);
@@ -605,12 +771,12 @@ function buildUnitSheet_(ss, unit) {
   }
   studentBody.setBackgrounds(zebraBgs);
 
-  // --- ROW 137: JUMLAH MURID HADIR PER SESI (TIADA BARIS PERATUS) ---
+  // --- ROW 137: JUMLAH MURID HADIR PER SESI (COUNTIFS abaikan baris tanpa nama di kolum C!) ---
   sheet.getRange('A137:D137').merge().setValue('JUMLAH MURID HADIR').setHorizontalAlignment('right').setFontWeight('bold');
   var colSumF = [];
   for (var p2 = 0; p2 < 15; p2++) {
     var colLetter = colToLetter_(COL_P_START + p2);
-    colSumF.push('=COUNTIF(' + colLetter + ROW_STUDENT_START + ':' + colLetter + ROW_STUDENT_END + ',TRUE)');
+    colSumF.push('=COUNTIFS($C$' + ROW_STUDENT_START + ':$C$' + ROW_STUDENT_END + ',"<>",' + colLetter + ROW_STUDENT_START + ':' + colLetter + ROW_STUDENT_END + ',TRUE)');
   }
   sheet.getRange(ROW_STUDENT_SUM, COL_P_START, 1, 15).setFormulas([colSumF]).setHorizontalAlignment('center');
   sheet.getRange(ROW_STUDENT_SUM, COL_TOTAL).setFormula('=SUM(E137:S137)').setHorizontalAlignment('center');
@@ -677,7 +843,7 @@ function buildUnitSheet_(ss, unit) {
   var tColSums = [];
   for (var p4 = 0; p4 < 15; p4++) {
     var cl = colToLetter_(COL_P_START + p4);
-    tColSums.push('=COUNTIF(' + cl + ROW_TEACHER_START + ':' + cl + ROW_TEACHER_END + ',TRUE)');
+    tColSums.push('=COUNTIFS($C$' + ROW_TEACHER_START + ':$C$' + ROW_TEACHER_END + ',"<>",' + cl + ROW_TEACHER_START + ':' + cl + ROW_TEACHER_END + ',TRUE)');
   }
   sheet.getRange(ROW_TEACHER_SUM, COL_P_START, 1, 15).setFormulas([tColSums]).setHorizontalAlignment('center');
   sheet.getRange(ROW_TEACHER_SUM, COL_TOTAL).setFormula('=COUNTA(C' + ROW_TEACHER_START + ':C' + ROW_TEACHER_END + ') & " guru"').setHorizontalAlignment('center');
@@ -685,16 +851,26 @@ function buildUnitSheet_(ss, unit) {
     .setBorder(true, true, true, true, true, true, '#94a3b8', SpreadsheetApp.BorderStyle.SOLID);
   sheet.setRowHeight(ROW_TEACHER_SUM, 25);
 
-  // --- CONDITIONAL FORMATTING (HIJAU BILA MURID HADIR, BIRU BILA GURU HADIR) ---
+  // --- CONDITIONAL FORMATTING (HIJAU MURID HADIR, BIRU GURU HADIR, MALAP BARIS KOSONG) ---
   var rules = [
     SpreadsheetApp.newConditionalFormatRule()
-      .whenFormulaSatisfied('=E7=TRUE')
+      .whenFormulaSatisfied('=AND($C7<>"",E7=TRUE)')
       .setBackground('#dcfce7').setFontColor('#166534')
       .setRanges([checkRange])
       .build(),
     SpreadsheetApp.newConditionalFormatRule()
-      .whenFormulaSatisfied('=E' + ROW_TEACHER_START + '=TRUE')
+      .whenFormulaSatisfied('=$C7=""')
+      .setFontColor('#e2e8f0')
+      .setRanges([checkRange])
+      .build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenFormulaSatisfied('=AND($C' + ROW_TEACHER_START + '<>"",E' + ROW_TEACHER_START + '=TRUE)')
       .setBackground('#dbeafe').setFontColor('#1e40af')
+      .setRanges([tCheckRange])
+      .build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenFormulaSatisfied('=$C' + ROW_TEACHER_START + '=""')
+      .setFontColor('#e2e8f0')
       .setRanges([tCheckRange])
       .build()
   ];
@@ -719,6 +895,7 @@ function buildUnitSheet_(ss, unit) {
 
 function buildRingkasanAndDashboard_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  loadMasterConfig_();
   var baseUrl = ss.getUrl();
 
   // --- 1. TAB RINGKASAN_SESI (16 unit x 15 perjumpaan = 240 baris formula live) ---

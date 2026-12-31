@@ -146,7 +146,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
       map[u.nama] = { members, sessions, rphs, swots, ajk };
     });
     return map;
-  }, [students, kehadiranSesi, allRphs, swotList, ajkList]);
+  }, [students, kehadiranSesi, allRphs, swotList, ajkList, sesi]);
 
   const visibleUnits = useMemo(() => {
     if (unitCatFilter === 'Semua') return UNITS;
@@ -206,6 +206,9 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     };
 
     await Promise.all(Array.from({ length: 4 }, () => worker()));
+    if (!mountedRef.current || completed < UNITS.length) {
+      return null;
+    }
     const result = { allSessions, allMatrixRows };
     fullYearCacheRef.current = { ts: Date.now(), data: result };
     return result;
@@ -217,7 +220,14 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     const popup = prepareIframeDownloadPopup();
     setBusyKey(key);
     try {
-      const { allSessions, allMatrixRows } = await collectFullYearAttendanceData();
+      const collected = await collectFullYearAttendanceData();
+      if (!collected || !mountedRef.current) {
+        try {
+          popup?.close();
+        } catch {}
+        return;
+      }
+      const { allSessions, allMatrixRows } = collected;
       if (type === 'pdf') {
         await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, db.tetapan, popup);
       } else {
@@ -321,6 +331,9 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     };
 
     await Promise.all(Array.from({ length: 4 }, () => worker()));
+    if (!mountedRef.current || completed < UNITS_TAHUN3.length) {
+      return null;
+    }
     const result = { allSessions, allMatrixRows };
     fullYearT3CacheRef.current = { ts: Date.now(), data: result };
     return result;
@@ -332,7 +345,14 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     const popup = prepareIframeDownloadPopup();
     setBusyKey(key);
     try {
-      const { allSessions, allMatrixRows } = await collectFullYearTahun3AttendanceData();
+      const collected = await collectFullYearTahun3AttendanceData();
+      if (!collected || !mountedRef.current) {
+        try {
+          popup?.close();
+        } catch {}
+        return;
+      }
+      const { allSessions, allMatrixRows } = collected;
       if (type === 'pdf') {
         await exportAttendanceFullYearPdf(UNITS_TAHUN3, allSessions, allMatrixRows, tetapan, popup, T3_PDF_OPTIONS);
       } else {

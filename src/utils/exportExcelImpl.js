@@ -24,11 +24,13 @@ function sanitizeSheetName(title, fallback = 'Data') {
 
 /**
  * Elakkan suntikan formula Excel (CSV/Spreadsheet Formula Injection) apabila teks
- * bermula dengan =, +, -, @, tab atau carriage return.
+ * bermula dengan =, +, @, tab/CR atau formula negatif (-1+1), tanpa merosakkan tanda "-" biasa.
  */
 function sanitizeExcelText(value) {
   const str = String(value ?? '');
-  if (/^[=+\-@\t\r]/.test(str)) {
+  const trimmed = str.trim();
+  if (trimmed === '-' || trimmed === '—' || trimmed === '–') return str;
+  if (/^[=+@\t\r]/.test(str) || /^-[0-9=(]/.test(trimmed)) {
     return `'${str}`;
   }
   return str;

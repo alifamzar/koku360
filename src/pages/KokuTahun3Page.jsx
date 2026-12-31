@@ -201,11 +201,18 @@ export default function KokuTahun3Page({
   const t3SessionCount = t3Db?.kehadiranSesi?.length || 0;
   const t3MuridCount = t3Db?.murid?.length || 0;
   const prevSelectedUnitRef = useRef(selectedUnit);
+  const skipEffectReloadRef = useRef(false);
+  const exportingUnitRef = useRef(false);
+  const exportingRphRef = useRef(false);
 
   useEffect(() => {
     if (!t3Loaded) return;
     const unitChanged = prevSelectedUnitRef.current !== selectedUnit;
     prevSelectedUnitRef.current = selectedUnit;
+    if (!unitChanged && skipEffectReloadRef.current) {
+      skipEffectReloadRef.current = false;
+      return;
+    }
     if (unitChanged) {
       setQuery('');
       setUnitDetail(null);
@@ -218,6 +225,7 @@ export default function KokuTahun3Page({
     if (sidebarRefreshSeq === prevSidebarRefreshSeqRef.current) return;
     prevSidebarRefreshSeqRef.current = sidebarRefreshSeq;
     if (t3Loaded) {
+      skipEffectReloadRef.current = true;
       loadUnitDetail(selectedUnit, true, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,6 +235,7 @@ export default function KokuTahun3Page({
     const startedAt = Date.now();
     const targetUnit = selectedUnit;
     setRefreshingAll(true);
+    skipEffectReloadRef.current = true;
     try {
       const detailRes = await loadUnitDetail(targetUnit, true, false);
       const reloadRes = onReloadTahun3 ? await onReloadTahun3(true) : true;
@@ -463,14 +472,27 @@ export default function KokuTahun3Page({
     setRphFeedback((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
   };
 
+  const canExportUnit =
+    matrix.length > 0 &&
+    !unitError &&
+    (!isExternalConnected || Boolean(activeUnitDetail)) &&
+    !loadingUnit &&
+    !refreshingAll &&
+    !loadingT3;
+
   const handleUnitExport = async (type) => {
-    if (exportingType || loadingUnit || refreshingAll || loadingT3 || matrix.length === 0) return;
+    if (exportingUnitRef.current || exportingType || !canExportUnit) return;
+    exportingUnitRef.current = true;
     setExportingType(type);
     try {
       if (type === 'pdf') {
         await exportAttendanceUnitPdf(selectedUnit, sessions, matrix, tetapan, null, T3_PDF_OPTIONS);
       } else {
-        await exportAttendanceExcel(`Kehadiran_T3_${selectedUnit}`, matrix, `T3 ${selectedUnit}`);
+        await exportAttendanceExcel(
+          `Kehadiran_T3_${selectedUnit}_${tetapan.sesi || '2027'}`,
+          matrix,
+          `T3 ${selectedUnit}`
+        );
       }
       showToast?.(
         `${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Tahun 3 (${selectedUnit}) berjaya dijana.`,
@@ -479,6 +501,7 @@ export default function KokuTahun3Page({
     } catch (err) {
       showToast?.(err?.message || 'Gagal menjana fail kehadiran Tahun 3.', 'error');
     } finally {
+      exportingUnitRef.current = false;
       setExportingType('');
     }
   };
@@ -1166,7 +1189,15 @@ export default function KokuTahun3Page({
                   <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-500 text-[11px] uppercase tracking-[0.06em]">
                     <tr>
                       <th className="py-3 px-3 sm:px-4 text-left w-10 font-semibold">Bil</th>
-                      <th className="py-3 px-2 sm:px-3 text-left font-semibold">Nama Murid</th>
+                      <th
+                        className={`py-3 px-2 sm:px-3 text-left font-semibold ${
+                          tableMode === 'matriks'
+                            ? 'sticky left-0 z-10 bg-slate-50 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] min-w-[140px]'
+                            : ''
+                        }`}
+                      >
+                        Nama Murid
+                      </th>
                       <th className="hidden sm:table-cell py-3 px-2.5 text-left font-semibold">Kelas</th>
                       {tableMode === 'sesi' ? (
                         <th className="py-3 px-3 text-center font-semibold whitespace-nowrap">
@@ -1196,7 +1227,13 @@ export default function KokuTahun3Page({
                       return (
                         <tr key={row.Key_ID || row.ID_Murid || rowNum} className="hover:bg-slate-50/70">
                           <td className="py-2.5 px-3 sm:px-4 text-slate-400 tabular-nums">{rowNum}</td>
-                          <td className="py-2.5 px-2 sm:px-3 font-medium text-slate-900">
+                          <td
+                            className={`py-2.5 px-2 sm:px-3 font-medium text-slate-900 ${
+                              tableMode === 'matriks'
+                                ? 'sticky left-0 z-10 bg-white shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)] min-w-[140px]'
+                                : ''
+                            }`}
+                          >
                             <div>{row.Nama}</div>
                             <div className="text-[11px] font-normal text-slate-400 sm:hidden">{row.Kelas}</div>
                           </td>
@@ -1319,9 +1356,8 @@ export default function KokuTahun3Page({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={
-                    matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll || loadingT3
-                  }
+                  disabled={!canExportUnit || Boolean(exportingType)}
+                  title={unitError ? 'Muat semula data kehadiran sebelum mengeksport.' : undefined}
                   onClick={() => handleUnitExport('pdf')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
@@ -1334,9 +1370,8 @@ export default function KokuTahun3Page({
                 </button>
                 <button
                   type="button"
-                  disabled={
-                    matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll || loadingT3
-                  }
+                  disabled={!canExportUnit || Boolean(exportingType)}
+                  title={unitError ? 'Muat semula data kehadiran sebelum mengeksport.' : undefined}
                   onClick={() => handleUnitExport('excel')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
@@ -1704,12 +1739,15 @@ export default function KokuTahun3Page({
                             type="button"
                             disabled={exportingRphPdf}
                             onClick={async () => {
+                              if (exportingRphRef.current) return;
+                              exportingRphRef.current = true;
                               setExportingRphPdf(true);
                               try {
                                 await exportRphSinglePdf(r, tetapan, T3_PDF_OPTIONS);
                               } catch (err) {
                                 showToast(err?.message || 'Gagal menjana PDF RPH Tahun 3.', 'error');
                               } finally {
+                                exportingRphRef.current = false;
                                 setExportingRphPdf(false);
                               }
                             }}
@@ -1738,8 +1776,14 @@ export default function KokuTahun3Page({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={exportingRphPdf}
-                onClick={handleDownloadCurrentRphPdf}
+                disabled={exportingRphPdf || (!existingRph && !String(rphForm.tajuk || '').trim())}
+                onClick={() => {
+                  if (exportingRphRef.current) return;
+                  exportingRphRef.current = true;
+                  Promise.resolve(handleDownloadCurrentRphPdf()).finally(() => {
+                    exportingRphRef.current = false;
+                  });
+                }}
                 className="k-btn-secondary text-xs py-2 px-3.5"
               >
                 <Download className="w-3.5 h-3.5 text-[#a91d26]" />
@@ -1748,7 +1792,13 @@ export default function KokuTahun3Page({
               <button
                 type="button"
                 disabled={exportingRphPdf || unitRphs.length === 0}
-                onClick={handleDownloadRphCompilation}
+                onClick={() => {
+                  if (exportingRphRef.current) return;
+                  exportingRphRef.current = true;
+                  Promise.resolve(handleDownloadRphCompilation()).finally(() => {
+                    exportingRphRef.current = false;
+                  });
+                }}
                 className="k-btn-primary text-xs py-2 px-3.5"
               >
                 <FileStack className="w-3.5 h-3.5" />

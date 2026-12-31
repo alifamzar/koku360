@@ -125,14 +125,25 @@ export default function KehadiranPage({
     [db, maxP]
   );
 
+  const exportingRef = useRef(false);
+
   useEffect(() => {
     setPageIdx(1);
     setQuery('');
     setUnitDetail(null);
     setTakwimCat(unitMeta.kategori);
-    loadUnitDetail(selectedUnit, false, true);
+    if (activeView === 'rekod') {
+      loadUnitDetail(selectedUnit, false, true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUnit]);
+
+  useEffect(() => {
+    if (activeView === 'rekod' && (!unitDetail || unitDetail.unit !== selectedUnit) && !loadingUnit) {
+      loadUnitDetail(selectedUnit, false, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeView]);
 
   useEffect(() => {
     if (sidebarRefreshSeq === prevSidebarRefreshSeqRef.current) return;
@@ -163,28 +174,36 @@ export default function KehadiranPage({
     }
   };
 
-  const handleUnitExport = async (type) => {
-    if (exportingType || loadingUnit || refreshingAll || matrix.length === 0) return;
-    setExportingType(type);
-    try {
-      if (type === 'pdf') {
-        await exportAttendanceUnitPdf(selectedUnit, sessions, matrix, db.tetapan);
-      } else {
-        await exportAttendanceExcel(`Kehadiran_${selectedUnit}`, matrix, selectedUnit);
-      }
-      showToast?.(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${selectedUnit} berjaya dijana.`, 'success');
-    } catch (err) {
-      showToast?.(err?.message || 'Gagal menjana fail kehadiran.', 'error');
-    } finally {
-      setExportingType('');
-    }
-  };
-
   const activeUnitDetail = unitDetail && unitDetail.unit === selectedUnit ? unitDetail : null;
   const kehadiranMeta = db.kehadiranMeta || {};
   const isExternalConnected = Boolean(
     kehadiranMeta.connected || activeUnitDetail?.source === 'external_sheet'
   );
+  const canExportUnit =
+    matrix.length > 0 &&
+    !unitError &&
+    (!isExternalConnected || Boolean(activeUnitDetail)) &&
+    !loadingUnit &&
+    !refreshingAll;
+
+  const handleUnitExport = async (type) => {
+    if (exportingRef.current || exportingType || !canExportUnit) return;
+    exportingRef.current = true;
+    setExportingType(type);
+    try {
+      if (type === 'pdf') {
+        await exportAttendanceUnitPdf(selectedUnit, sessions, matrix, db.tetapan);
+      } else {
+        await exportAttendanceExcel(`Kehadiran_${selectedUnit}_${db.tetapan?.sesi || '2027'}`, matrix, selectedUnit);
+      }
+      showToast?.(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${selectedUnit} berjaya dijana.`, 'success');
+    } catch (err) {
+      showToast?.(err?.message || 'Gagal menjana fail kehadiran.', 'error');
+    } finally {
+      exportingRef.current = false;
+      setExportingType('');
+    }
+  };
   const sheetDirectUrl =
     activeUnitDetail?.sheetUrl ||
     kehadiranMeta.unitLinks?.[selectedUnit]?.url ||
@@ -748,7 +767,15 @@ export default function KehadiranPage({
                   <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-500 text-[11px] uppercase tracking-[0.06em]">
                     <tr>
                       <th className="py-3 px-3 sm:px-4 text-left w-10 font-semibold">Bil</th>
-                      <th className="py-3 px-2 sm:px-3 text-left font-semibold">Nama Murid</th>
+                      <th
+                        className={`py-3 px-2 sm:px-3 text-left font-semibold ${
+                          tableMode === 'matriks'
+                            ? 'sticky left-0 z-10 bg-slate-50 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] min-w-[140px]'
+                            : ''
+                        }`}
+                      >
+                        Nama Murid
+                      </th>
                       <th className="hidden sm:table-cell py-3 px-2.5 text-left font-semibold">Kelas</th>
                       {tableMode === 'sesi' ? (
                         <th className="py-3 px-3 text-center font-semibold whitespace-nowrap">
@@ -778,7 +805,13 @@ export default function KehadiranPage({
                       return (
                         <tr key={row.Key_ID || row.ID_Murid || rowNum} className="hover:bg-slate-50/70">
                           <td className="py-2.5 px-3 sm:px-4 text-slate-400 tabular-nums">{rowNum}</td>
-                          <td className="py-2.5 px-2 sm:px-3 font-medium text-slate-900">
+                          <td
+                            className={`py-2.5 px-2 sm:px-3 font-medium text-slate-900 ${
+                              tableMode === 'matriks'
+                                ? 'sticky left-0 z-10 bg-white shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)] min-w-[140px]'
+                                : ''
+                            }`}
+                          >
                             <div>{row.Nama}</div>
                             <div className="text-[11px] font-normal text-slate-400 sm:hidden">{row.Kelas}</div>
                           </td>
@@ -934,7 +967,8 @@ export default function KehadiranPage({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll}
+                  disabled={!canExportUnit || Boolean(exportingType)}
+                  title={unitError ? 'Muat semula data kehadiran sebelum mengeksport.' : undefined}
                   onClick={() => handleUnitExport('pdf')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >
@@ -947,7 +981,8 @@ export default function KehadiranPage({
                 </button>
                 <button
                   type="button"
-                  disabled={matrix.length === 0 || Boolean(exportingType) || loadingUnit || refreshingAll}
+                  disabled={!canExportUnit || Boolean(exportingType)}
+                  title={unitError ? 'Muat semula data kehadiran sebelum mengeksport.' : undefined}
                   onClick={() => handleUnitExport('excel')}
                   className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
                 >

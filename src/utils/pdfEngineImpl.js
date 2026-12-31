@@ -2,8 +2,8 @@
  * Enjin Penjana PDF Rasmi (Gaya B1: Rasmi KPM Klasik) & E-Sijil ArtCraft (E1: Diraja Songket)
  * 100% sisi klien (client-side) — 0% beban pada pelayan Google Apps Script!
  */
-import { jsPDF } from 'jspdf';
-import { autoTable } from 'jspdf-autotable';
+import { jsPDF as RawJsPDF } from 'jspdf';
+import { autoTable as rawAutoTable } from 'jspdf-autotable';
 import {
   JAWATAN_AJK_TEMPLATE,
   SCHOOL_INFO,
@@ -17,6 +17,125 @@ import { prepareIframeDownloadPopup, sanitizeFilename, triggerBlobDownload } fro
 
 let cachedLogoAsset = null;
 let cachedE1BgData = null;
+
+/**
+ * Tapis/tukar aksara bukan-WinAnsi (termasuk emoji WhatsApp seperti 🎉✅🏆📌 dan simbol Unicode
+ * yang tidak disokong fon Type1 terbina dalam jsPDF) supaya teks tidak pernah menjadi mojibake
+ * atau merosakkan kiraan lebar/balutan baris dalam PDF rasmi.
+ */
+function sanitizePdfText(value) {
+  if (value === null || value === undefined) return '';
+  let str = String(value);
+  if (!str) return '';
+
+  // Normalisasi simbol berguna kepada padanan selamat WinAnsi
+  str = str
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\t/g, '  ')
+    .replace(/[→➔➜➝➞]/g, '->')
+    .replace(/[←]/g, '<-')
+    .replace(/[↔]/g, '<->')
+    .replace(/[✓✔☑✅]/g, '[OK]')
+    .replace(/[✗✘☒❌]/g, '[X]')
+    .replace(/≥/g, '>=')
+    .replace(/≤/g, '<=')
+    .replace(/≠/g, '!=')
+    .replace(/≈/g, '~')
+    .replace(/[▪▫‣◦●○◆◇■□]/g, '-')
+    .replace(/[\u200B-\u200D\uFE0E\uFE0F\uFEFF]/g, '') // zero-width & variation selectors
+    .replace(/[\uD800-\uDFFF]/g, ''); // buang surrogate pairs (emoji astral plane)
+
+  // Kekalkan hanya aksara WinAnsi (ASCII boleh cetak, Latin-1, tanda petik/sengkang biasa & baris baharu)
+  str = str.replace(/[^\x20-\x7E\xA0-\xFF\n\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u20AC\u2122]/g, '');
+
+  // Rapikan ruang berganda & ruang kosong hadapan selepas emoji dibuang tanpa membuang pemisah baris (\n)
+  return str
+    .split('\n')
+    .map((line) => line.replace(/ {3,}/g, '  ').trim())
+    .join('\n');
+}
+
+function sanitizeTableCell(cell) {
+  if (typeof cell === 'string') return sanitizePdfText(cell);
+  if (cell && typeof cell === 'object' && !Array.isArray(cell)) {
+    if (typeof cell.content === 'string') {
+      return { ...cell, content: sanitizePdfText(cell.content) };
+    }
+    if (Array.isArray(cell.content)) {
+      return { ...cell, content: cell.content.map((c) => (typeof c === 'string' ? sanitizePdfText(c) : c)) };
+    }
+  }
+  return cell;
+}
+
+function sanitizeTableRows(rows) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map((row) => (Array.isArray(row) ? row.map(sanitizeTableCell) : sanitizeTableCell(row)));
+}
+
+function autoTable(doc, options = {}) {
+  const safeOpts = { ...options };
+  if (safeOpts.head) safeOpts.head = sanitizeTableRows(safeOpts.head);
+  if (safeOpts.body) safeOpts.body = sanitizeTableRows(safeOpts.body);
+  if (safeOpts.foot) safeOpts.foot = sanitizeTableRows(safeOpts.foot);
+  return rawAutoTable(doc, safeOpts);
+}
+
+function jsPDF(options) {
+  const doc = new RawJsPDF(options);
+  const origText = doc.text.bind(doc);
+  const origGetTextWidth = doc.getTextWidth.bind(doc);
+  const origSplit = doc.splitTextToSize.bind(doc);
+  doc.text = (text, x, y, optionsArg, transform) => {
+    const clean = Array.isArray(text)
+      ? text.map((t) => sanitizePdfText(t))
+      : typeof text === 'string'
+      ? sanitizePdfText(text)
+      : text;
+    return origText(clean, x, y, optionsArg, transform);
+  };
+  doc.getTextWidth = (text) => origGetTextWidth(typeof text === 'string' ? sanitizePdfText(text) : text);
+  doc.splitTextToSize = (text, maxlen, optionsArg) =>
+    origSplit(typeof text === 'string' ? sanitizePdfText(text) : text, maxlen, optionsArg);
+  return doc;
+}
+
+/**
+ * Pastikan imej berada dalam format JPEG/PNG yang disokong penuh oleh jsPDF
+ * (tukar WebP/GIF/dll secara automatik melalui kanvas supaya tidak menjadi kotak putih kosong).
+ */
+async function normalizeImageForJsPdf(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return null;
+  if (dataUrl.startsWith('data:image/png')) return { dataUrl, format: 'PNG' };
+  if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) {
+    return { dataUrl, format: 'JPEG' };
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = Math.max(1, img.naturalWidth || img.width || 800);
+        const h = Math.max(1, img.naturalHeight || img.height || 600);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const converted = canvas.toDataURL('image/jpeg', 0.85);
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve({ dataUrl: converted, format: 'JPEG' });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
 
 async function loadAssetAsDataUrl(relativePath) {
   const res = await fetch(relativePath);
@@ -157,6 +276,7 @@ async function drawFormalHeader(doc, title, subtitle, tetapan = {}) {
 
 function addPageFooters(doc, footerLabel) {
   const count = doc.internal.getNumberOfPages();
+  const baseLabel = sanitizePdfText(footerLabel || 'Portal Kokurikulum Koku360 · SK Subang Jaya');
   for (let i = 1; i <= count; i++) {
     doc.setPage(i);
     const w = doc.internal.pageSize.getWidth();
@@ -164,8 +284,17 @@ function addPageFooters(doc, footerLabel) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(90, 90, 90);
-    doc.text(footerLabel || 'Portal Kokurikulum Koku360 · SK Subang Jaya', 14, h - 8);
-    doc.text(`Muka surat ${i} / ${count}`, w - 14, h - 8, { align: 'right' });
+    const pageText = `Muka surat ${i} / ${count}`;
+    const maxLeftW = Math.max(40, w - 28 - doc.getTextWidth(pageText) - 8);
+    let leftText = baseLabel;
+    if (doc.getTextWidth(leftText) > maxLeftW) {
+      while (leftText.length > 8 && doc.getTextWidth(`${leftText}...`) > maxLeftW) {
+        leftText = leftText.slice(0, -1).trimEnd();
+      }
+      leftText = `${leftText}...`;
+    }
+    doc.text(leftText, 14, h - 8);
+    doc.text(pageText, w - 14, h - 8, { align: 'right' });
   }
 }
 
@@ -213,6 +342,7 @@ function drawSignatureRow(doc, startY, leftTitle, leftName, leftRole, rightTitle
   }
 
   const rightX = pageW / 2 + 8;
+  const lineW = Math.min(82, Math.max(68, Math.floor((pageW - 28 - 16) / 2)));
   const leftMaxW = rightX - 18;
   const rightMaxW = pageW - 14 - rightX;
 
@@ -225,8 +355,8 @@ function drawSignatureRow(doc, startY, leftTitle, leftName, leftRole, rightTitle
   const lineY = y + 16;
   doc.setDrawColor(40, 40, 40);
   doc.setLineWidth(0.35);
-  doc.line(14, lineY, 92, lineY);
-  doc.line(rightX, lineY, pageW - 14, lineY);
+  doc.line(14, lineY, 14 + lineW, lineY);
+  doc.line(rightX, lineY, rightX + lineW, lineY);
 
   doc.setFont('helvetica', 'bold');
   drawFittedLeftText(
@@ -396,16 +526,25 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}, o
       coverMaxW
     );
 
-    // Jadual Isi Kandungan
+    // Jadual Isi Kandungan (dengan bingkai muka depan dipastikan hadir jika melimpah ke halaman 2)
     autoTable(doc, {
       ...formalTableDefaults(),
-      startY: 136,
-      margin: { left: 20, right: 20, bottom: 20 },
-      styles: { ...formalTableDefaults().styles, fontSize: 8.2, cellPadding: 1.9 },
+      startY: 134,
+      margin: { top: 20, left: 20, right: 20, bottom: 20 },
+      styles: { ...formalTableDefaults().styles, fontSize: 7.9, cellPadding: 1.55 },
       columnStyles: {
-        0: { cellWidth: 26, halign: 'center' },
-        1: { cellWidth: 28, halign: 'center' },
+        0: { cellWidth: 24, halign: 'center' },
+        1: { cellWidth: 26, halign: 'center' },
         2: { cellWidth: 'auto', halign: 'left' },
+      },
+      didDrawPage: (hookData) => {
+        if (hookData.pageNumber > 1) {
+          doc.setDrawColor(0, 0, 0);
+          doc.setLineWidth(0.9);
+          doc.rect(12, 12, pageW - 24, 273);
+          doc.setLineWidth(0.3);
+          doc.rect(14.5, 14.5, pageW - 29, 268);
+        }
       },
       head: [['Perjumpaan', 'Tarikh', 'Tajuk Aktiviti']],
       body: sorted.map((r) => [`P${r.Perjumpaan}`, formatTarikhDMY(r.Tarikh) || '-', r.Tajuk || '-']),
@@ -706,7 +845,7 @@ export async function exportAttendanceFullYearPdf(
  * 3. LAPORAN AKTIVITI KOKURIKULUM (2-4 GAMBAR BERPROPORSI TEPAT + BASE64 ARKIB PK)
  * ============================================================================ */
 
-async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
+async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}, options = {}) {
   const startY = await drawFormalHeader(
     doc,
     'LAPORAN AKTIVITI KOKURIKULUM',
@@ -718,7 +857,12 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
     ...formalTableDefaults(),
     startY,
     margin: { left: 14, right: 14 },
-    columnStyles: { 0: { cellWidth: 54, fontStyle: 'bold', fillColor: [244, 246, 249] } },
+    styles: {
+      ...formalTableDefaults().styles,
+      fontSize: 8.4,
+      cellPadding: 2.0,
+    },
+    columnStyles: { 0: { cellWidth: 50, fontStyle: 'bold', fillColor: [244, 246, 249] } },
     body: [
       ['NAMA PROGRAM / AKTIVITI', laporan.Nama_Program || '-'],
       ['UNIT / ANJURAN', `${laporan.Unit || '-'}  |  Anjuran: ${laporan.Anjuran || '-'}`],
@@ -734,38 +878,62 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
     ],
   });
 
-  // Grid Gambar (2 hingga 4 keping gambar — kekalkan nisbah aspek asal tanpa kemek!)
+  // Grid Gambar (2 hingga 4 keping gambar — muat 1 muka surat OPR lengkap dengan tandatangan jika ruang mencukupi!)
   const images = Array.isArray(laporan.gambarList)
     ? laporan.gambarList
     : safeParseJsonArray(laporan.Gambar_JSON);
+  const expectedCount = images.filter(Boolean).slice(0, 4).length;
   const resolvedImages = await resolveDriveImages(images);
-  const embeddable = resolvedImages
+  const rawEmbeddable = resolvedImages
     .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
     .slice(0, 4);
 
-  let curY = (doc.lastAutoTable?.finalY || 140) + 6;
-  if (embeddable.length > 0) {
-    const cols = 2;
-    const gap = 4;
-    const boxW = (182 - gap) / cols;
-    const boxH = embeddable.length <= 2 ? 58 : 48;
-    const totalRows = Math.ceil(embeddable.length / cols);
-    const neededPhotoBlockH = 6 + totalRows * (boxH + gap);
+  if (expectedCount > 0 && rawEmbeddable.length < expectedCount && typeof options.onWarning === 'function') {
+    const missing = expectedCount - rawEmbeddable.length;
+    options.onWarning(
+      `${missing} daripada ${expectedCount} gambar Drive gagal dimuat turun buat sementara. PDF dijana dengan gambar yang tersedia sahaja.`
+    );
+  }
 
-    if (curY + neededPhotoBlockH > 276) {
-      doc.addPage();
-      curY = 18;
+  const normalizedList = (await Promise.all(rawEmbeddable.map((src) => normalizeImageForJsPdf(src)))).filter(Boolean);
+  const pageH = doc.internal.pageSize.getHeight();
+  const safeBottom = pageH - 14; // ruang footer di bawah
+  const sigBlockH = 29; // ruang tandatangan DISEDIAKAN / DISAHKAN
+
+  let curY = (doc.lastAutoTable?.finalY || 135) + 4.5;
+  if (normalizedList.length > 0) {
+    const cols = 2;
+    const gap = 3.5;
+    const boxW = (182 - gap) / cols;
+    const totalRows = Math.ceil(normalizedList.length / cols);
+    const defaultBoxH = normalizedList.length <= 2 ? 54 : 44;
+
+    // Kira ketinggian kotak foto dinamik supaya 2-4 foto + blok tandatangan kekal 1 halaman (OPR sebenar!)
+    const availForPhotosAndSig = safeBottom - curY - sigBlockH - 7;
+    const maxBoxHForOnePage = Math.floor((availForPhotosAndSig - 5 - (totalRows - 1) * gap) / totalRows);
+    let boxH = defaultBoxH;
+
+    if (maxBoxHForOnePage >= 28) {
+      boxH = Math.min(defaultBoxH, maxBoxHForOnePage);
+    } else {
+      // Hanya jika teks terlalu panjang hingga ruang foto <28mm, alihkan keseluruhan blok gambar + tandatangan ke halaman baharu bersama-sama
+      const neededPhotoBlockH = 5 + totalRows * boxH + (totalRows - 1) * gap;
+      if (curY + neededPhotoBlockH > safeBottom - 4) {
+        doc.addPage();
+        curY = 18;
+      }
     }
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+    doc.setFontSize(8.8);
     doc.setTextColor(0, 0, 0);
-    doc.text(`LAPORAN BERGAMBAR (${embeddable.length} KEPING):`, 14, curY);
-    curY += 3;
+    doc.text(`LAPORAN BERGAMBAR (${normalizedList.length} KEPING):`, 14, curY);
+    curY += 2.8;
 
-    const dimsList = await Promise.all(embeddable.map((src) => getImageDimensions(src)));
+    const dimsList = await Promise.all(normalizedList.map((item) => getImageDimensions(item.dataUrl)));
+    const aliasBase = options.aliasPrefix || `opr_${sanitizeFilename(laporan.ID || 'item').slice(0, 16)}`;
 
-    embeddable.forEach((dataUrl, idx) => {
+    normalizedList.forEach((imgObj, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
       const x = 14 + col * (boxW + gap);
@@ -777,7 +945,7 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
       doc.setLineWidth(0.3);
       doc.rect(x, y, boxW, boxH, 'FD');
 
-      const pad = 1.4;
+      const pad = 1.2;
       const innerW = boxW - pad * 2;
       const innerH = boxH - pad * 2;
       const { width: natW, height: natH } = dimsList[idx];
@@ -797,17 +965,16 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}) {
       const offsetY = y + pad + (innerH - drawH) / 2;
 
       try {
-        const format = dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
-        doc.addImage(dataUrl, format, offsetX, offsetY, drawW, drawH);
+        doc.addImage(imgObj.dataUrl, imgObj.format, offsetX, offsetY, drawW, drawH, `${aliasBase}_${idx}`, 'FAST');
       } catch {}
     });
 
-    curY += totalRows * (boxH + gap) + 6;
+    curY += totalRows * boxH + (totalRows - 1) * gap + 5;
   }
 
   drawSignatureRow(
     doc,
-    curY + 4,
+    curY + 2,
     'DISEDIAKAN OLEH:',
     laporan.Disediakan_Oleh || 'GURU PENYELARAS',
     `Unit ${laporan.Unit || 'Kokurikulum'}, SK Subang Jaya`,
@@ -821,7 +988,7 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
   const popup = options.returnBase64 ? null : (existingPopup || prepareIframeDownloadPopup());
   try {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    await renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan);
+    await renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan, options);
     addPageFooters(doc, `Laporan Aktiviti Kokurikulum · ${laporan.Nama_Program || 'SKSJ'}`);
 
     if (options.returnBase64) {
@@ -875,9 +1042,10 @@ export async function exportLaporanAktivitiAllPdf(laporanList = [], tetapan = {}
           : [['-', '-', 'Tiada laporan aktiviti direkodkan', '-', '-']],
     });
 
-    for (const rec of laporanList) {
+    for (let idx = 0; idx < laporanList.length; idx++) {
+      const rec = laporanList[idx];
       doc.addPage('a4', 'portrait');
-      await renderLaporanAktivitiOnCurrentPage(doc, rec, tetapan);
+      await renderLaporanAktivitiOnCurrentPage(doc, rec, tetapan, { aliasPrefix: `opr_all_${idx}` });
     }
 
     addPageFooters(doc, `Kompilasi Laporan Aktiviti (OPR) · SK Subang Jaya (Sesi ${sesi})`);
@@ -1542,17 +1710,27 @@ export async function exportAjkPdf(ajkRec, tetapan = {}, existingPopup = null) {
   }
 }
 
+function buildAjkMapForSesi(ajkList = [], sesi = '') {
+  const targetSesi = String(sesi || '').trim();
+  const filtered = targetSesi
+    ? ajkList.filter((r) => !String(r.Sesi || '').trim() || String(r.Sesi).trim() === targetSesi)
+    : ajkList;
+  const source = filtered.length > 0 ? filtered : ajkList;
+  return new Map(source.map((r) => [r.Unit, r]));
+}
+
 export async function exportAjkAllUnitsPdf(unitsList, ajkList = [], tetapan = {}, existingPopup = null) {
   const popup = existingPopup || prepareIframeDownloadPopup();
   try {
     const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    const ajkByUnit = new Map(ajkList.map((r) => [r.Unit, r]));
+    const ajkByUnit = buildAjkMapForSesi(ajkList, sesi);
+    const filledCount = unitsList.filter((u) => ajkByUnit.has(u.nama)).length;
 
     const startY = await drawFormalHeader(
       doc,
       'KOMPILASI SENARAI AJK MURID SEMUA UNIT',
-      `SEMUA UNIT KOKURIKULUM · SESI PERSEKOLAHAN ${sesi} · ${ajkList.length} / ${unitsList.length} UNIT`,
+      `SEMUA UNIT KOKURIKULUM · SESI PERSEKOLAHAN ${sesi} · ${filledCount} / ${unitsList.length} UNIT`,
       tetapan
     );
 
@@ -1921,7 +2099,7 @@ export async function exportCartaOrganisasiAllUnitsPdf(unitsList, ajkList = [], 
   const popup = existingPopup || prepareIframeDownloadPopup();
   try {
     const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
-    const ajkByUnit = new Map(ajkList.map((r) => [r.Unit, r]));
+    const ajkByUnit = buildAjkMapForSesi(ajkList, sesi);
     const ordered = unitsList.map((u) => ajkByUnit.get(u.nama)).filter(Boolean);
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
 
@@ -2177,8 +2355,8 @@ function drawOneE1CertificatePage(doc, bgDataUrl, item, tetapan, gbSignUrl, gbSi
   doc.setTextColor(71, 85, 105);
   doc.text('Dengan ini diperakui bahawa', CX, 84.5, { align: 'center' });
 
-  // 3. Nama Murid (AUTO-FIT saiz fon untuk nama panjang 60+ aksara!)
-  const studentName = String(item.nama || '').trim().toUpperCase();
+  // 3. Nama Murid (AUTO-FIT + balut 2 baris jika sangat panjang >80 aksara agar tidak melimpah bingkai emas!)
+  const studentName = sanitizePdfText(String(item.nama || '').trim().toUpperCase());
   doc.setFont('times', 'bold');
   doc.setTextColor(11, 34, 70);
   let nameFontSize = 21;
@@ -2188,7 +2366,12 @@ function drawOneE1CertificatePage(doc, bgDataUrl, item, tetapan, gbSignUrl, gbSi
     nameFontSize -= 0.5;
     doc.setFontSize(nameFontSize);
   }
-  doc.text(studentName, CX, 95.0, { align: 'center' });
+  if (doc.getTextWidth(studentName) > maxNameWidth) {
+    const nameLines = doc.splitTextToSize(studentName, maxNameWidth).slice(0, 2);
+    doc.text(nameLines, CX, 91.5, { align: 'center', lineHeightFactor: 1.15 });
+  } else {
+    doc.text(studentName, CX, 95.0, { align: 'center' });
+  }
 
   // Garis emas halus & berlian di bawah nama
   doc.setDrawColor(200, 142, 34);
@@ -2214,9 +2397,13 @@ function drawOneE1CertificatePage(doc, bgDataUrl, item, tetapan, gbSignUrl, gbSi
     align: 'center',
   });
 
-  // 6. Riben Pil Pencapaian Biru Navy + Bingkai Emas
-  const achievementText = String(item.pencapaian || 'TEMPAT PERTAMA').toUpperCase();
-  const pillW = Math.min(182, Math.max(110, achievementText.length * 3.05 + 24));
+  // 6. Riben Pil Pencapaian Biru Navy + Bingkai Emas (ukur lebar sebenar teks jsPDF!)
+  const achievementText = sanitizePdfText(String(item.pencapaian || 'TEMPAT PERTAMA').toUpperCase());
+  doc.setFont('helvetica', 'bold');
+  let pillFont = 11.4;
+  doc.setFontSize(pillFont);
+  const measuredPillW = doc.getTextWidth(achievementText) + 22;
+  const pillW = Math.min(204, Math.max(106, measuredPillW));
   const pillH = 10.6;
   const pillX = CX - pillW / 2;
   const pillY = 118.0;
@@ -2226,18 +2413,15 @@ function drawOneE1CertificatePage(doc, bgDataUrl, item, tetapan, gbSignUrl, gbSi
   doc.setLineWidth(0.65);
   doc.roundedRect(pillX, pillY, pillW, pillH, 5.2, 5.2, 'FD');
 
-  doc.setFont('helvetica', 'bold');
-  let pillFont = 11.4;
-  doc.setFontSize(pillFont);
-  while (doc.getTextWidth(achievementText) > pillW - 10 && pillFont > 8) {
+  while (doc.getTextWidth(achievementText) > pillW - 10 && pillFont > 7.2) {
     pillFont -= 0.4;
     doc.setFontSize(pillFont);
   }
   doc.setTextColor(255, 243, 189);
   doc.text(achievementText, CX, pillY + 6.9, { align: 'center' });
 
-  // 7. Nama Program / Pertandingan
-  const eventTitle = String(item.program || '').toUpperCase();
+  // 7. Nama Program / Pertandingan (auto-fit + balut 2 baris jika terlalu panjang)
+  const eventTitle = sanitizePdfText(String(item.program || '').toUpperCase());
   doc.setFont('times', 'bold');
   let evFont = 13;
   doc.setFontSize(evFont);
@@ -2246,7 +2430,12 @@ function drawOneE1CertificatePage(doc, bgDataUrl, item, tetapan, gbSignUrl, gbSi
     doc.setFontSize(evFont);
   }
   doc.setTextColor(11, 34, 70);
-  doc.text(eventTitle, CX, 139.6, { align: 'center' });
+  if (doc.getTextWidth(eventTitle) > 224) {
+    const evLines = doc.splitTextToSize(eventTitle, 224).slice(0, 2);
+    doc.text(evLines, CX, 137.4, { align: 'center', lineHeightFactor: 1.12 });
+  } else {
+    doc.text(eventTitle, CX, 139.6, { align: 'center' });
+  }
 
   const eventSub = String(
     item.subProgram || `ANJURAN UNIT KOKURIKULUM SK SUBANG JAYA · TAHUN ${tetapan.sesi || '2027'}`

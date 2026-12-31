@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -27,10 +27,12 @@ import {
   DEFAULT_GAS_URL,
   getGasUrl,
   getGbSignatureDataUrl,
+  getSessionAdminPasscode,
   getSessionPortalPasscode,
   setAdminUnlocked,
   setGasUrl,
   setGbSignatureDataUrl,
+  setPortalUnlocked,
 } from '../config/appConfig';
 import {
   resetDemoDb,
@@ -63,6 +65,7 @@ export default function TetapanPage({
   onReloadTahun3,
   onSaveAction,
   showToast,
+  onDirtyChange,
 }) {
   const confirm = useConfirm();
   const tetapan = db.tetapan || {};
@@ -128,6 +131,8 @@ export default function TetapanPage({
     min_perjumpaan: tetapan.min_perjumpaan || '12',
     max_perjumpaan: tetapan.max_perjumpaan || '15',
   });
+  const [schoolDirty, setSchoolDirty] = useState(false);
+  const schoolDirtyRef = useRef(false);
 
   // Admin passcode update form
   const [passForm, setPassForm] = useState({
@@ -138,6 +143,34 @@ export default function TetapanPage({
   const [showPassFields, setShowPassFields] = useState(false);
   const [savingPass, setSavingPass] = useState(false);
   const [passFeedback, setPassFeedback] = useState({ status: 'idle' });
+
+  // Portal Guru passcode update form
+  const [portalPassForm, setPortalPassForm] = useState({
+    newPass: '',
+    confirmPass: '',
+  });
+  const [showPortalPassFields, setShowPortalPassFields] = useState(false);
+  const [savingPortalPass, setSavingPortalPass] = useState(false);
+  const [portalPassFeedback, setPortalPassFeedback] = useState({ status: 'idle' });
+
+  useEffect(() => {
+    schoolDirtyRef.current = schoolDirty;
+    onDirtyChange?.(schoolDirty);
+  }, [schoolDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      schoolDirtyRef.current = false;
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const updateSchoolField = (key, value) => {
+    setSchoolForm((prev) => ({ ...prev, [key]: value }));
+    schoolDirtyRef.current = true;
+    setSchoolDirty(true);
+    setSchoolFeedback((prev) => (prev.status === 'idle' ? prev : { status: 'idle' }));
+  };
 
   // Admin Student Management state
   const [studentCohort, setStudentCohort] = useState('tahap2'); // 'tahap2' | 'tahun3'
@@ -181,6 +214,7 @@ export default function TetapanPage({
   const [studentForm, setStudentForm] = useState(emptyStudent);
 
   useEffect(() => {
+    if (schoolDirtyRef.current) return;
     setSchoolForm({
       nama_sekolah: tetapan.nama_sekolah || SCHOOL_INFO.nama,
       alamat_sekolah: tetapan.alamat_sekolah || SCHOOL_INFO.alamat,
@@ -356,15 +390,18 @@ export default function TetapanPage({
       await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
 
+      const syncWarning = res.result?.syncWarning || '';
       setStudentFeedback({
         status: 'success',
-        detail: `${savedName}${savedKelas ? ` (${savedKelas})` : ''}${isT3 ? ' · Tahun 3' : ''}${savedAt ? ` · Disahkan pada ${savedAt}` : ''}`,
+        detail: `${savedName}${savedKelas ? ` (${savedKelas})` : ''}${isT3 ? ' · Tahun 3' : ''}${savedAt ? ` · Disahkan pada ${savedAt}` : ''}${syncWarning ? ` · ${syncWarning}` : ''}`,
       });
       showToast(
-        isEdit
-          ? `Maklumat murid${isT3 ? ' Tahun 3' : ''} dikemaskini.`
-          : `Murid${isT3 ? ' Tahun 3' : ''} baharu ditambah.`,
-        'success'
+        syncWarning
+          ? syncWarning
+          : isEdit
+            ? `Maklumat murid${isT3 ? ' Tahun 3' : ''} dikemaskini.`
+            : `Murid${isT3 ? ' Tahun 3' : ''} baharu ditambah.`,
+        syncWarning ? 'info' : 'success'
       );
       setShowAddModal(false);
       setStudentForm(isT3 ? emptyTahun3Student : emptyStudent);
@@ -477,6 +514,21 @@ export default function TetapanPage({
   const handleSaveKehadiranSheetUrl = async () => {
     if (savingKehadiranUrl) return;
     const trimmed = kehadiranUrlInput.trim();
+    const hadLinked = Boolean(tetapan.kehadiran_sheet_url || tetapan.kehadiran_sheet_id);
+    if (!trimmed && hadLinked) {
+      const ok = await confirm({
+        title: 'Nyahpaut Google Sheets Kehadiran?',
+        message:
+          'Anda sedang mengosongkan pautan Google Sheets Kehadiran Tahap 2. Paparan kehadiran 16 unit di portal akan terputus sehingga pautan baharu dimasukkan. Teruskan?',
+        confirmLabel: 'Nyahpaut Sheets',
+        cancelLabel: 'Batal',
+        variant: 'danger',
+      });
+      if (!ok) {
+        setKehadiranUrlInput(tetapan.kehadiran_sheet_url || tetapan.kehadiran_sheet_id || '');
+        return;
+      }
+    }
     setSavingKehadiranUrl(true);
     try {
       await onSaveAction('saveTetapan', { data: { kehadiran_sheet_url: trimmed } });
@@ -519,6 +571,21 @@ export default function TetapanPage({
   const handleSaveKehadiranT3SheetUrl = async () => {
     if (savingKehadiranT3Url) return;
     const trimmed = kehadiranT3UrlInput.trim();
+    const hadLinked = Boolean(tetapan.kehadiran_t3_sheet_url || tetapan.kehadiran_t3_sheet_id);
+    if (!trimmed && hadLinked) {
+      const ok = await confirm({
+        title: 'Nyahpaut Google Sheets Kehadiran Tahun 3?',
+        message:
+          'Anda sedang mengosongkan pautan Google Sheets Kehadiran Tahun 3. Paparan kehadiran 15 unit Tahun 3 akan terputus sehingga pautan baharu dimasukkan. Teruskan?',
+        confirmLabel: 'Nyahpaut Sheets',
+        cancelLabel: 'Batal',
+        variant: 'danger',
+      });
+      if (!ok) {
+        setKehadiranT3UrlInput(tetapan.kehadiran_t3_sheet_url || tetapan.kehadiran_t3_sheet_id || '');
+        return;
+      }
+    }
     setSavingKehadiranT3Url(true);
     try {
       await onSaveAction('saveTetapan', { data: { kehadiran_t3_sheet_url: trimmed } });
@@ -562,6 +629,8 @@ export default function TetapanPage({
       await ensureMinProgressDuration(startedAt);
       const savedAt = formatSaveTime(res.timestamp);
 
+      schoolDirtyRef.current = false;
+      setSchoolDirty(false);
       setSchoolFeedback({
         status: 'success',
         detail: `Sesi ${schoolForm.sesi || SCHOOL_INFO.sesi}${savedAt ? ` · Disahkan pada ${savedAt}` : ''}`,
@@ -639,6 +708,64 @@ export default function TetapanPage({
       showToast(errMsg, 'error');
     } finally {
       setSavingPass(false);
+    }
+  };
+
+  const handleSavePortalPasscode = async (e) => {
+    e.preventDefault();
+    if (savingPortalPass) return;
+
+    const next = portalPassForm.newPass.trim();
+    const confirmVal = portalPassForm.confirmPass.trim();
+
+    if (next.length < 4) {
+      const msg = 'Kata laluan guru baharu mestilah sekurang-kurangnya 4 aksara.';
+      setPortalPassFeedback({ status: 'error', message: msg });
+      showToast(msg, 'error');
+      return;
+    }
+    const currentAdminPin = getSessionAdminPasscode();
+    if (currentAdminPin && next === currentAdminPin) {
+      const msg = 'Kata laluan guru mestilah berbeza daripada kata laluan Admin.';
+      setPortalPassFeedback({ status: 'error', message: msg });
+      showToast(msg, 'error');
+      return;
+    }
+    if (next !== confirmVal) {
+      const msg = 'Pengesahan kata laluan guru baharu tidak sepadan.';
+      setPortalPassFeedback({ status: 'error', message: msg });
+      showToast(msg, 'error');
+      return;
+    }
+
+    const startedAt = Date.now();
+    setSavingPortalPass(true);
+    setPortalPassFeedback({ status: 'saving' });
+
+    try {
+      const res = await onSaveAction('changePortalPasscode', {
+        newPasscode: next,
+      });
+      if (!res || res.ok !== true) {
+        throw new Error(res?.error || 'Pengesahan simpan tidak diterima daripada pelayan.');
+      }
+
+      setPortalUnlocked(true, next);
+      await ensureMinProgressDuration(startedAt);
+      const savedAt = formatSaveTime(res.timestamp);
+
+      setPortalPassForm({ newPass: '', confirmPass: '' });
+      setPortalPassFeedback({
+        status: 'success',
+        detail: savedAt ? `Disahkan pada ${savedAt}` : 'Kata laluan guru baharu telah aktif.',
+      });
+      showToast('Kata laluan akses portal guru berjaya dikemaskini.', 'success');
+    } catch (err) {
+      const errMsg = err?.message || 'Gagal mengemaskini kata laluan portal guru. Sila cuba semula.';
+      setPortalPassFeedback({ status: 'error', message: errMsg });
+      showToast(errMsg, 'error');
+    } finally {
+      setSavingPortalPass(false);
     }
   };
 
@@ -1475,7 +1602,7 @@ export default function TetapanPage({
                 <input
                   type="text"
                   value={schoolForm.nama_sekolah}
-                  onChange={(e) => setSchoolForm({ ...schoolForm, nama_sekolah: e.target.value })}
+                  onChange={(e) => updateSchoolField('nama_sekolah', e.target.value)}
                   className="k-input"
                 />
               </div>
@@ -1484,7 +1611,7 @@ export default function TetapanPage({
                 <input
                   type="text"
                   value={schoolForm.alamat_sekolah}
-                  onChange={(e) => setSchoolForm({ ...schoolForm, alamat_sekolah: e.target.value })}
+                  onChange={(e) => updateSchoolField('alamat_sekolah', e.target.value)}
                   className="k-input"
                 />
               </div>
@@ -1493,7 +1620,7 @@ export default function TetapanPage({
                 <input
                   type="text"
                   value={schoolForm.guru_besar}
-                  onChange={(e) => setSchoolForm({ ...schoolForm, guru_besar: e.target.value })}
+                  onChange={(e) => updateSchoolField('guru_besar', e.target.value)}
                   className="k-input font-medium"
                 />
               </div>
@@ -1502,7 +1629,7 @@ export default function TetapanPage({
                 <input
                   type="text"
                   value={schoolForm.pk_koku}
-                  onChange={(e) => setSchoolForm({ ...schoolForm, pk_koku: e.target.value })}
+                  onChange={(e) => updateSchoolField('pk_koku', e.target.value)}
                   className="k-input font-medium"
                 />
               </div>
@@ -1512,7 +1639,7 @@ export default function TetapanPage({
                   <input
                     type="text"
                     value={schoolForm.sesi}
-                    onChange={(e) => setSchoolForm({ ...schoolForm, sesi: e.target.value })}
+                    onChange={(e) => updateSchoolField('sesi', e.target.value)}
                     className="k-input"
                   />
                 </div>
@@ -1523,7 +1650,7 @@ export default function TetapanPage({
                     min={1}
                     max={15}
                     value={schoolForm.min_perjumpaan}
-                    onChange={(e) => setSchoolForm({ ...schoolForm, min_perjumpaan: e.target.value })}
+                    onChange={(e) => updateSchoolField('min_perjumpaan', e.target.value)}
                     className="k-input"
                   />
                 </div>
@@ -1534,7 +1661,7 @@ export default function TetapanPage({
                     min={12}
                     max={15}
                     value={schoolForm.max_perjumpaan}
-                    onChange={(e) => setSchoolForm({ ...schoolForm, max_perjumpaan: e.target.value })}
+                    onChange={(e) => updateSchoolField('max_perjumpaan', e.target.value)}
                     className="k-input"
                   />
                 </div>
@@ -1673,6 +1800,74 @@ export default function TetapanPage({
                   saving={savingPass}
                   isError={passFeedback.status === 'error'}
                   label="Kemaskini Kata Laluan Admin"
+                  savingLabel="Mengemaskini..."
+                  icon={KeyRound}
+                  className="k-btn-primary"
+                />
+              </div>
+            </div>
+          </form>
+
+          {/* Portal Guru Passcode Management */}
+          <form onSubmit={handleSavePortalPasscode} className="k-card p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-[15px] text-slate-950">Kata Laluan Akses Portal Guru</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tukar kata laluan log masuk harian untuk semua guru penasihat (disyorkan tukar daripada kata laluan lalai sebelum digunakan secara rasmi).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPortalPassFields((v) => !v)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {showPortalPassFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPortalPassFields ? 'Sembunyi' : 'Papar'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="k-label">Kata Laluan Guru Baharu</label>
+                <input
+                  type={showPortalPassFields ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  autoComplete="off"
+                  value={portalPassForm.newPass}
+                  onChange={(e) => setPortalPassForm({ ...portalPassForm, newPass: e.target.value })}
+                  className="k-input"
+                />
+              </div>
+              <div>
+                <label className="k-label">Sahkan Kata Laluan Guru</label>
+                <input
+                  type={showPortalPassFields ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  autoComplete="off"
+                  value={portalPassForm.confirmPass}
+                  onChange={(e) => setPortalPassForm({ ...portalPassForm, confirmPass: e.target.value })}
+                  className="k-input"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 space-y-3">
+              <SaveFeedbackBanner
+                status={portalPassFeedback.status}
+                savingTitle="Sedang mengemaskini kata laluan portal guru..."
+                savingDesc="Menghantar kata laluan baharu ke ScriptProperties (SHA-256 + salt) dan menunggu pengesahan."
+                successTitle="Kata laluan portal guru berjaya dikemaskini"
+                successDetail={portalPassFeedback.detail}
+                errorMessage={portalPassFeedback.message}
+              />
+              <div className="flex justify-end">
+                <SaveSubmitButton
+                  saving={savingPortalPass}
+                  isError={portalPassFeedback.status === 'error'}
+                  label="Kemaskini Kata Laluan Guru"
                   savingLabel="Mengemaskini..."
                   icon={KeyRound}
                   className="k-btn-primary"
