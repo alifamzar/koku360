@@ -59,24 +59,32 @@ export default function LaporanAktivitiPanel({
   const draftIdRef = useRef(createOprDraftId());
   const exportingOprRef = useRef(false);
   const deletingOprRef = useRef(false);
+  const attemptedThumbUrlsRef = useRef(new Set());
 
   useEffect(() => {
     const remoteUrls = (form.gambarList || []).filter(
-      (src) => typeof src === 'string' && !src.startsWith('data:image/') && !resolvedThumbMap[src]
+      (src) =>
+        typeof src === 'string' &&
+        !src.startsWith('data:image/') &&
+        !resolvedThumbMap[src] &&
+        !attemptedThumbUrlsRef.current.has(src)
     );
     if (remoteUrls.length === 0) return;
+    remoteUrls.forEach((u) => attemptedThumbUrlsRef.current.add(u));
     let cancelled = false;
     resolveDriveImages(remoteUrls)
       .then((resolved) => {
         if (cancelled || !Array.isArray(resolved) || resolved.length === 0) return;
         setResolvedThumbMap((prev) => {
+          let changed = false;
           const next = { ...prev };
           remoteUrls.forEach((u, i) => {
-            if (resolved[i] && resolved[i].startsWith('data:image/')) {
+            if (resolved[i] && resolved[i].startsWith('data:image/') && next[u] !== resolved[i]) {
               next[u] = resolved[i];
+              changed = true;
             }
           });
-          return next;
+          return changed ? next : prev;
         });
       })
       .catch(() => {});
@@ -193,12 +201,17 @@ export default function LaporanAktivitiPanel({
       const isEditMode = Boolean(form.id);
       const submissionId = form.id || draftIdRef.current;
 
-      const hasRemoteImages = form.gambarList.some(
+      const preResolved = form.gambarList.map((src) =>
+        typeof src === 'string' && !src.startsWith('data:image/') && resolvedThumbMap[src]
+          ? resolvedThumbMap[src]
+          : src
+      );
+      const hasRemoteImages = preResolved.some(
         (src) => typeof src === 'string' && !src.startsWith('data:image/')
       );
       const resolvedSlots = hasRemoteImages
-        ? await resolveDriveImages(form.gambarList)
-        : form.gambarList;
+        ? await resolveDriveImages(preResolved)
+        : preResolved;
       const resolvedForPdf = resolvedSlots.filter(
         (src) => typeof src === 'string' && src.startsWith('data:image/')
       );

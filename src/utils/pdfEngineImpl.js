@@ -890,14 +890,8 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}, op
     .filter((src) => typeof src === 'string' && src.startsWith('data:image/'))
     .slice(0, 4);
 
-  if (expectedCount > 0 && rawEmbeddable.length < expectedCount && typeof options.onWarning === 'function') {
-    const missing = expectedCount - rawEmbeddable.length;
-    options.onWarning(
-      `${missing} daripada ${expectedCount} gambar Drive gagal dimuat turun buat sementara. PDF dijana dengan gambar yang tersedia sahaja.`
-    );
-  }
-
   const normalizedList = (await Promise.all(rawEmbeddable.map((src) => normalizeImageForJsPdf(src)))).filter(Boolean);
+  let failedImageCount = Math.max(0, expectedCount - normalizedList.length);
   const pageH = doc.internal.pageSize.getHeight();
   const safeBottom = pageH - 14; // ruang footer di bawah
   const sigBlockH = 29; // ruang tandatangan DISEDIAKAN / DISAHKAN
@@ -920,7 +914,7 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}, op
     } else {
       // Hanya jika teks terlalu panjang hingga ruang foto <28mm, alihkan keseluruhan blok gambar + tandatangan ke halaman baharu bersama-sama
       const neededPhotoBlockH = 5 + totalRows * boxH + (totalRows - 1) * gap;
-      if (curY + neededPhotoBlockH > safeBottom - 4) {
+      if (curY + neededPhotoBlockH + sigBlockH + 4 > safeBottom) {
         doc.addPage();
         curY = 18;
       }
@@ -968,10 +962,24 @@ async function renderLaporanAktivitiOnCurrentPage(doc, laporan, tetapan = {}, op
 
       try {
         doc.addImage(imgObj.dataUrl, imgObj.format, offsetX, offsetY, drawW, drawH, `${aliasBase}_${idx}`, 'FAST');
-      } catch {}
+      } catch {
+        failedImageCount++;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.5);
+        doc.setTextColor(120, 120, 120);
+        doc.text('Imej tidak dapat dimuatkan', x + boxW / 2, y + boxH / 2 + 1, { align: 'center' });
+        doc.setTextColor(0, 0, 0);
+      }
     });
 
     curY += totalRows * boxH + (totalRows - 1) * gap + 5;
+  }
+
+  if (expectedCount > 0 && failedImageCount > 0 && typeof options.onWarning === 'function') {
+    options.onWarning(
+      `${failedImageCount} daripada ${expectedCount} gambar Drive gagal dimuat turun buat sementara. PDF dijana dengan gambar yang tersedia sahaja.`,
+      { missing: failedImageCount, expected: expectedCount }
+    );
   }
 
   drawSignatureRow(
@@ -1007,8 +1015,16 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
   }
 }
 
-export async function exportLaporanAktivitiAllPdf(laporanList = [], tetapan = {}, existingPopup = null) {
-  const popup = existingPopup || prepareIframeDownloadPopup();
+export async function exportLaporanAktivitiAllPdf(
+  laporanList = [],
+  tetapan = {},
+  options = {},
+  existingPopup = null
+) {
+  const isLegacyPopupArg = options && typeof options === 'object' && 'closed' in options;
+  const resolvedOptions = isLegacyPopupArg ? {} : (options || {});
+  const resolvedPopup = isLegacyPopupArg ? options : existingPopup;
+  const popup = resolvedPopup || prepareIframeDownloadPopup();
   try {
     const sesi = tetapan.sesi || SCHOOL_INFO.sesi;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
@@ -1044,16 +1060,30 @@ export async function exportLaporanAktivitiAllPdf(laporanList = [], tetapan = {}
           : [['-', '-', 'Tiada laporan aktiviti direkodkan', '-', '-']],
     });
 
+    let totalMissingImages = 0;
+    let affectedReports = 0;
     for (let idx = 0; idx < laporanList.length; idx++) {
       const rec = laporanList[idx];
       doc.addPage('a4', 'portrait');
-      await renderLaporanAktivitiOnCurrentPage(doc, rec, tetapan, { aliasPrefix: `opr_all_${idx}` });
+      await renderLaporanAktivitiOnCurrentPage(doc, rec, tetapan, {
+        aliasPrefix: `opr_all_${idx}`,
+        onWarning: (_msg, info) => {
+          affectedReports++;
+          totalMissingImages += Number(info?.missing || 1);
+        },
+      });
+    }
+
+    if (totalMissingImages > 0 && typeof resolvedOptions.onWarning === 'function') {
+      resolvedOptions.onWarning(
+        `${totalMissingImages} gambar Drive dalam ${affectedReports} laporan OPR gagal dimuat turun buat sementara. PDF kompilasi dijana dengan gambar yang tersedia sahaja.`
+      );
     }
 
     addPageFooters(doc, `Kompilasi Laporan Aktiviti (OPR) · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Kompilasi_OPR_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    if (!existingPopup) { try { popup?.close(); } catch {} }
+    if (!resolvedPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -2290,21 +2320,27 @@ export async function exportStudentListAllUnitsPdf(unitsList, students = [], tet
  * (mengatasi pepijat asal jsPDF apabila menggabungkan align:'center' + charSpace).
  */
 function drawCenteredTrackedText(doc, text, cx, y, charSpace = 0, maxWidth = 0) {
-  const str = String(text || '');
+  const str = sanitizePdfText(text);
   if (!charSpace) {
     doc.text(str, cx, y, { align: 'center' });
     return;
   }
-  const calcWidth = () => doc.getTextWidth(str) + Math.max(0, str.length - 1) * charSpace;
+  let effectiveCharSpace = charSpace;
+  const calcWidth = (cs = effectiveCharSpace) =>
+    doc.getTextWidth(str) + Math.max(0, str.length - 1) * cs;
   if (maxWidth > 0) {
     let curSize = doc.getFontSize();
     while (calcWidth() > maxWidth && curSize > 6.8) {
       curSize -= 0.3;
       doc.setFontSize(curSize);
     }
+    if (calcWidth() > maxWidth && str.length > 1) {
+      const baseW = doc.getTextWidth(str);
+      effectiveCharSpace = Math.max(0, (maxWidth - baseW) / (str.length - 1));
+    }
   }
-  const totalWidth = calcWidth();
-  doc.text(str, cx - totalWidth / 2, y, { charSpace });
+  const totalWidth = calcWidth(effectiveCharSpace);
+  doc.text(str, cx - totalWidth / 2, y, { charSpace: effectiveCharSpace });
 }
 
 function drawOneE1CertificatePage(doc, bgDataUrl, item, tetapan, gbSignUrl, gbSignDims = null) {

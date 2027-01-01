@@ -30,7 +30,7 @@ function sanitizeExcelText(value) {
   const str = String(value ?? '');
   const trimmed = str.trim();
   if (trimmed === '-' || trimmed === '—' || trimmed === '–') return str;
-  if (/^[=+@\t\r]/.test(str) || /^-[0-9=(]/.test(trimmed)) {
+  if (/^[=+@\t\r\n]/.test(str) || /^[=+\-@]/.test(trimmed)) {
     return `'${str}`;
   }
   return str;

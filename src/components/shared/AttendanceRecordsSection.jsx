@@ -247,7 +247,7 @@ export default function AttendanceRecordsSection({
                   <th
                     className={`py-3 px-2 sm:px-3 text-left font-semibold ${
                       tableMode === 'matriks'
-                        ? 'sticky left-0 z-10 bg-slate-50 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] min-w-[140px]'
+                        ? 'sticky left-0 z-10 bg-slate-50 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] min-w-[140px] max-w-[165px] sm:max-w-[240px]'
                         : ''
                     }`}
                   >
@@ -285,7 +285,7 @@ export default function AttendanceRecordsSection({
                       <td
                         className={`py-2.5 px-2 sm:px-3 font-medium text-slate-900 ${
                           tableMode === 'matriks'
-                            ? 'sticky left-0 z-10 bg-white shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)] min-w-[140px]'
+                            ? 'sticky left-0 z-10 bg-white shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)] min-w-[140px] max-w-[165px] sm:max-w-[240px] break-words'
                             : ''
                         }`}
                       >

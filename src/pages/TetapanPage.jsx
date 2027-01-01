@@ -90,7 +90,8 @@ export default function TetapanPage({
 
           <div className="flex flex-wrap items-center gap-2">
             <span
-              title={mode === 'live' ? 'Sambungan aktif' : 'Mod Demo Tempatan'}
+              title={mode === 'live' ? 'Tersambung ke Google Sheets' : 'Mod Demo Tempatan'}
+              aria-label={mode === 'live' ? 'Tersambung ke Google Sheets' : 'Mod Demo Tempatan'}
               className="inline-flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-700 shadow-xs"
             >
               <span
@@ -98,7 +99,7 @@ export default function TetapanPage({
                   mode === 'live' ? 'bg-emerald-500 ring-2 ring-emerald-100' : 'bg-[#c99716]'
                 }`}
               />
-              {mode !== 'live' && <span>Mod Demo Tempatan</span>}
+              <span>{mode === 'live' ? 'Tersambung' : 'Mod Demo Tempatan'}</span>
             </span>
 
             <button

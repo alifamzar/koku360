@@ -149,6 +149,23 @@ export async function triggerBlobDownload(blob, rawFilename, options = {}) {
         const popupUrl = popup.URL.createObjectURL(popupBlob);
         const isPdf = blob.type === 'application/pdf';
         let downloadLink = null;
+        let viewLink = null;
+        let viewingInTab = false;
+        let revoked = false;
+        let revokeTimerId = null;
+
+        const revokePopupUrl = (force = false) => {
+          if (revoked) return;
+          if (!force && viewingInTab) return;
+          revoked = true;
+          if (revokeTimerId !== null) {
+            clearTimeout(revokeTimerId);
+            revokeTimerId = null;
+          }
+          try {
+            popup.URL.revokeObjectURL(popupUrl);
+          } catch {}
+        };
 
         renderPopupShell(popup, filename, (doc, box) => {
           const heading = doc.createElement('h2');
@@ -171,11 +188,14 @@ export async function triggerBlobDownload(blob, rawFilename, options = {}) {
           actions.appendChild(downloadLink);
 
           if (isPdf) {
-            const viewLink = doc.createElement('a');
+            viewLink = doc.createElement('a');
             viewLink.className = 'btn-sec';
             viewLink.href = popupUrl;
             viewLink.rel = 'noopener';
             viewLink.textContent = 'Papar PDF di Tab Ini';
+            viewLink.addEventListener('click', () => {
+              viewingInTab = true;
+            });
             actions.appendChild(viewLink);
           }
 
@@ -189,17 +209,10 @@ export async function triggerBlobDownload(blob, rawFilename, options = {}) {
 
         downloadLink?.click();
         try {
-          popup.addEventListener('beforeunload', () => {
-            try {
-              popup.URL.revokeObjectURL(popupUrl);
-            } catch {}
-          });
+          popup.addEventListener('beforeunload', () => revokePopupUrl(false));
+          popup.addEventListener('pagehide', () => revokePopupUrl(false));
         } catch {}
-        setTimeout(() => {
-          try {
-            popup.URL.revokeObjectURL(popupUrl);
-          } catch {}
-        }, 600000);
+        revokeTimerId = setTimeout(() => revokePopupUrl(true), 600000);
         return filename;
       } catch {
         try {

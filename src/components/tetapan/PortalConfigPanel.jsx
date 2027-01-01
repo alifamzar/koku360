@@ -302,6 +302,13 @@ export default function PortalConfigPanel({
       }
       return;
     }
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec(?:\?.*)?$/i.test(trimmed)) {
+      showToast(
+        'URL tidak sah. Sila gunakan Web App URL Google Apps Script yang bermula dengan https://script.google.com/macros/s/... dan berakhir dengan /exec.',
+        'error'
+      );
+      return;
+    }
     setTesting(true);
     try {
       await testGasConnection(trimmed);

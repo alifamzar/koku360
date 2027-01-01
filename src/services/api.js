@@ -35,7 +35,6 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = DEFAULT_READ_
       ...options,
       signal: controller.signal,
     });
-    clearTimeout(timeoutId);
 
     if (!res.ok) {
       throw new Error(`Pelayan memulangkan ralat HTTP ${res.status}.`);
@@ -48,11 +47,12 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = DEFAULT_READ_
       throw new Error('Maklum balas pelayan Google Apps Script tidak sah. Sila semak pautan Web App.');
     }
   } catch (err) {
-    clearTimeout(timeoutId);
     if (err?.name === 'AbortError') {
       throw new Error('Sambungan ke Google Apps Script melebihi had masa. Sila cuba semula.');
     }
     throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -520,8 +520,15 @@ export async function postAction(action, payload = {}) {
     adminPasscode: safePayload.adminPasscode || getSessionAdminPasscode(),
   };
 
-  // Auto-retry sehingga 2 kali dengan backoff + jitter jika pelayan GAS sibuk (LockService)
+  // Auto-retry sehingga 2 kali dengan backoff + jitter jika pelayan GAS sibuk (LockService).
+  // Elakkan auto-retry pada AbortError bagi tindakan tidak idempoten (tukar kata laluan, import pukal, edit OPR).
   const requestTimeoutMs = action === 'saveLaporanAktiviti' ? 55000 : 35000;
+  const noRetryOnTimeout =
+    action === 'changeAdminPasscode' ||
+    action === 'changePortalPasscode' ||
+    action === 'importMuridBulk' ||
+    action === 'importMuridTahun3Bulk' ||
+    (action === 'saveLaporanAktiviti' && Boolean(safePayload?.data?.isEdit));
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
@@ -534,7 +541,6 @@ export async function postAction(action, payload = {}) {
         body: JSON.stringify(authBody),
         signal: controller.signal,
       });
-      clearTimeout(timeoutId);
 
       if (!res.ok) {
         throw new Error(`Pelayan memulangkan ralat HTTP ${res.status}.`);
@@ -562,9 +568,9 @@ export async function postAction(action, payload = {}) {
 
       return json;
     } catch (err) {
-      clearTimeout(timeoutId);
       if (err?.name === 'AbortError') {
         lastError = new Error('Sambungan ke Google Apps Script melebihi had masa. Sila cuba semula.');
+        if (noRetryOnTimeout) throw lastError;
       } else {
         lastError = err;
       }
@@ -573,6 +579,8 @@ export async function postAction(action, payload = {}) {
         const waitMs = 800 * (attempt + 1) + Math.floor(Math.random() * 600);
         await new Promise((r) => setTimeout(r, waitMs));
       }
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
   throw lastError || new Error('Ralat rangkaian ke Google Apps Script.');

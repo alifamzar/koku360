@@ -273,6 +273,8 @@ function onEdit(e) {
 function setupKehadiranTahun3Workbook() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('Sila jalankan skrip ini dari dalam fail Google Sheets.');
+  try { ss.setSpreadsheetTimeZone('Asia/Kuala_Lumpur'); } catch (tzErr) {}
+  try { ss.setSpreadsheetLocale('en_GB'); } catch (locErr) {}
   loadMasterConfig_();
 
   // 1. Bina tab TAKWIM dan cuba salin tarikh terkini daripada Sheets Kehadiran Tahap 2
@@ -489,9 +491,9 @@ function syncMuridTahun3FromMaster() {
         : nameRowMap[stu.nama.toUpperCase()];
 
       if (foundIdx !== undefined) {
-        existing[foundIdx][0] = stu.id || existing[foundIdx][0];
-        existing[foundIdx][1] = stu.nama;
-        existing[foundIdx][2] = stu.kelas;
+        existing[foundIdx][0] = sanitizeSheetCell_(stu.id || existing[foundIdx][0]);
+        existing[foundIdx][1] = sanitizeSheetCell_(stu.nama);
+        existing[foundIdx][2] = sanitizeSheetCell_(stu.kelas);
         totalUpdated++;
       } else {
         var targetSlot = -1;
@@ -510,9 +512,9 @@ function syncMuridTahun3FromMaster() {
           }
         }
         if (targetSlot >= 0) {
-          existing[targetSlot][0] = stu.id;
-          existing[targetSlot][1] = stu.nama;
-          existing[targetSlot][2] = stu.kelas;
+          existing[targetSlot][0] = sanitizeSheetCell_(stu.id);
+          existing[targetSlot][1] = sanitizeSheetCell_(stu.nama);
+          existing[targetSlot][2] = sanitizeSheetCell_(stu.kelas);
           rowsToClearChecks.push(targetSlot);
           lastOccupiedIdx = Math.max(lastOccupiedIdx, targetSlot);
           totalAdded++;
@@ -558,9 +560,24 @@ function syncMuridTahun3FromMaster() {
  *   - C60:D71   (Nama & Peranan Guru Penasihat)
  *   - E60:S71   (Checkbox kehadiran guru penasihat P1–P15)
  */
+function sanitizeSheetCell_(val) {
+  if (typeof val !== 'string') return val;
+  var trimmed = val.trim();
+  if (trimmed === '-' || trimmed === '—' || trimmed === '–') return val;
+  if (/^[=+@\t\r\n]/.test(val) || /^[=+\-@]/.test(trimmed)) {
+    return "'" + val;
+  }
+  return val;
+}
+
 function applySheetProtections() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var me = Session.getEffectiveUser();
+  var meEmail = '';
+  try { meEmail = String(me.getEmail() || '').toLowerCase(); } catch (e) {}
+  var ownerEmail = '';
+  try { ownerEmail = String(ss.getOwner().getEmail() || '').toLowerCase(); } catch (e) {}
+  var failedRemovals = 0;
 
   function lockStrictlyToOwner_(protection) {
     protection.setWarningOnly(false);
@@ -570,9 +587,20 @@ function applySheetProtections() {
     try {
       var editors = protection.getEditors();
       if (editors && editors.length > 0) {
-        protection.removeEditors(editors);
+        editors.forEach(function (ed) {
+          var email = '';
+          try { email = String(ed.getEmail() || '').toLowerCase(); } catch (e2) {}
+          if (!email || email === meEmail || (ownerEmail && email === ownerEmail)) return;
+          try {
+            protection.removeEditor(ed);
+          } catch (e3) {
+            failedRemovals++;
+          }
+        });
       }
-    } catch (e) {}
+    } catch (e) {
+      failedRemovals++;
+    }
     try {
       if (protection.canDomainEdit()) {
         protection.setDomainEdit(false);
@@ -606,9 +634,11 @@ function applySheetProtections() {
 
   try {
     ss.toast(
-      'Kunci ketat Koku Tahun 3 berjaya dipasang! Guru hanya boleh tick kotak kehadiran & isi nama guru penasihat.',
+      failedRemovals > 0
+        ? 'Amaran: Sebahagian kunci editor Tahun 3 tidak dapat dibuang (' + failedRemovals + '). Sila jalankan fungsi ini menggunakan akaun Pemilik (Owner) fail Google Sheets.'
+        : 'Kunci ketat Koku Tahun 3 berjaya dipasang! Guru hanya boleh tick kotak kehadiran & isi nama guru penasihat.',
       'Koku360 Tahun 3',
-      6
+      failedRemovals > 0 ? 10 : 6
     );
   } catch (err) {}
 }
@@ -620,13 +650,14 @@ function applySheetProtections() {
 function buildTakwimSheet_(ss) {
   var sheet = ss.getSheetByName('TAKWIM') || ss.insertSheet('TAKWIM');
   var hasExistingDates = false;
-  if (sheet.getLastRow() >= 4 && sheet.getLastColumn() >= 10) {
-    var checkVals = sheet.getRange(4, 1, Math.min(15, sheet.getLastRow() - 3), 10).getValues();
+  if (sheet.getLastRow() >= 4 && sheet.getLastColumn() >= 2) {
+    var checkCols = Math.min(10, sheet.getLastColumn());
+    var checkVals = sheet.getRange(4, 1, Math.min(15, sheet.getLastRow() - 3), checkCols).getValues();
     for (var ti = 0; ti < checkVals.length; ti++) {
       if (
         String(checkVals[ti][1] || '').trim() !== '' ||
-        String(checkVals[ti][5] || '').trim() !== '' ||
-        String(checkVals[ti][9] || '').trim() !== ''
+        (checkCols > 5 && String(checkVals[ti][5] || '').trim() !== '') ||
+        (checkCols > 9 && String(checkVals[ti][9] || '').trim() !== '')
       ) {
         hasExistingDates = true;
         break;
@@ -1129,7 +1160,7 @@ function ensureDimensions_(sheet, minRows, minCols) {
 function extractSpreadsheetId_(raw) {
   var str = String(raw || '').trim();
   if (!str) return '';
-  var m = str.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  var m = str.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]+)/);
   if (m && m[1]) return m[1];
   if (/^[a-zA-Z0-9-_]{20,}$/.test(str)) return str;
   return '';

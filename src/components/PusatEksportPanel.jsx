@@ -194,25 +194,31 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
 
     // Kumpul matriks unit secara berkelompok (4 selari) agar pantas & selamat bagi had GAS
     const queue = [...targetUnits];
+    let aborted = false;
     const worker = async () => {
-      while (queue.length > 0 && mountedRef.current) {
+      while (queue.length > 0 && mountedRef.current && !aborted) {
         const u = queue.shift();
         if (!u) return;
-        const data = await fetcher(u.nama, false, sourceDb);
-        if (!mountedRef.current) return;
-        if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
-        if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
-          allMatrixRows.push(...data.matrix);
-        } else {
-          allMatrixRows.push(...buildFallbackMatrix(dataMap[u.nama]?.members, u, keyPrefix));
+        try {
+          const data = await fetcher(u.nama, false, sourceDb);
+          if (!mountedRef.current || aborted) return;
+          if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
+          if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
+            allMatrixRows.push(...data.matrix);
+          } else {
+            allMatrixRows.push(...buildFallbackMatrix(dataMap[u.nama]?.members, u, keyPrefix));
+          }
+          completed++;
+          if (mountedRef.current && !aborted) setFullYearProgress(completed);
+        } catch (err) {
+          aborted = true;
+          throw err;
         }
-        completed++;
-        if (mountedRef.current) setFullYearProgress(completed);
       }
     };
 
     await Promise.all(Array.from({ length: 4 }, () => worker()));
-    if (!mountedRef.current || completed < targetUnits.length) {
+    if (!mountedRef.current || aborted || completed < targetUnits.length) {
       return null;
     }
     const result = { allSessions, allMatrixRows };
@@ -1107,7 +1113,10 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                 onClick={() =>
                   runExport(
                     'opr-all',
-                    () => exportLaporanAktivitiAllPdf(laporanAktiviti, tetapan),
+                    () =>
+                      exportLaporanAktivitiAllPdf(laporanAktiviti, tetapan, {
+                        onWarning: (msg) => showToast(msg, 'info'),
+                      }),
                     'PDF Kompilasi Laporan Aktiviti (OPR) berjaya dijana.'
                   )
                 }

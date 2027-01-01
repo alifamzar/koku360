@@ -70,9 +70,17 @@ export function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = {}, ex
   );
 }
 
-export function exportLaporanAktivitiAllPdf(laporanList = [], tetapan = {}, existingPopup = null) {
-  return runLazyPdf('exportLaporanAktivitiAllPdf', existingPopup, false, (fn, popup) =>
-    fn(laporanList, tetapan, popup)
+export function exportLaporanAktivitiAllPdf(
+  laporanList = [],
+  tetapan = {},
+  options = {},
+  existingPopup = null
+) {
+  const isLegacyPopupArg = options && typeof options === 'object' && 'closed' in options;
+  const resolvedOptions = isLegacyPopupArg ? {} : (options || {});
+  const resolvedPopup = isLegacyPopupArg ? options : existingPopup;
+  return runLazyPdf('exportLaporanAktivitiAllPdf', resolvedPopup, false, (fn, popup) =>
+    fn(laporanList, tetapan, resolvedOptions, popup)
   );
 }
 
