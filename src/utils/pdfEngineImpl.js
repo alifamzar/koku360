@@ -5,11 +5,13 @@
 import { jsPDF as RawJsPDF } from 'jspdf';
 import { autoTable as rawAutoTable } from 'jspdf-autotable';
 import {
-  JAWATAN_AJK_TEMPLATE,
   SCHOOL_INFO,
+  buildAjkMapByKey,
   formatTarikhDMY,
   formatTarikhBM,
   getUnitMeta,
+  isAjkAppointed,
+  isStudentInUnit,
 } from '../data/sksjData';
 import { getGbSignatureDataUrl } from '../config/appConfig';
 import { resolveDriveImages } from '../services/api';
@@ -49,10 +51,10 @@ function sanitizePdfText(value) {
   // Kekalkan hanya aksara WinAnsi (ASCII boleh cetak, Latin-1, tanda petik/sengkang biasa & baris baharu)
   str = str.replace(/[^\x20-\x7E\xA0-\xFF\n\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u20AC\u2122]/g, '');
 
-  // Rapikan ruang berganda & ruang kosong hadapan selepas emoji dibuang tanpa membuang pemisah baris (\n)
+  // Rapikan ruang berganda & ruang sebelum tanda baca selepas emoji dibuang tanpa membuang pemisah baris (\n)
   return str
     .split('\n')
-    .map((line) => line.replace(/ {3,}/g, '  ').trim())
+    .map((line) => line.replace(/ {2,}/g, ' ').replace(/ ([.,;!?])/g, '$1').trim())
     .join('\n');
 }
 
@@ -562,7 +564,7 @@ export async function exportRphCompilationPdf(unitName, rphList, tetapan = {}, o
     const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
     await savePdfDoc(doc, `Kompilasi_RPH_${prefix}${cleanUnit}_Sesi_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -628,7 +630,7 @@ export async function exportRphAllUnitsPdf(unitsList, allRphs = [], tetapan = {}
     addPageFooters(doc, `Kompilasi Penuh RPH Semua Unit${cohortSuffix} · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Kompilasi_RPH_${prefix}Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -771,7 +773,7 @@ export async function exportAttendanceUnitPdf(
     const prefix = options.filePrefix ? `${sanitizeFilename(options.filePrefix)}_` : '';
     await savePdfDoc(doc, `Kehadiran_${prefix}${clean}_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -836,7 +838,7 @@ export async function exportAttendanceFullYearPdf(
     addPageFooters(doc, `Rekod Kehadiran Penuh Tahunan${cohortSuffix} · SK Subang Jaya (${tetapan.sesi || '2027'})`);
     await savePdfDoc(doc, `Kehadiran_Penuh_Koku_${prefix}SKSJ_${tetapan.sesi || '2027'}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1000,7 +1002,7 @@ export async function exportLaporanAktivitiPdf(laporan, tetapan = {}, options = 
     await savePdfDoc(doc, `Laporan_Aktiviti_${clean}.pdf`, popup);
     return null;
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1051,7 +1053,7 @@ export async function exportLaporanAktivitiAllPdf(laporanList = [], tetapan = {}
     addPageFooters(doc, `Kompilasi Laporan Aktiviti (OPR) · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Kompilasi_OPR_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1229,7 +1231,7 @@ export async function exportSwotPdf(swot, tetapan = {}, existingPopup = null) {
     const cleanFasa = sanitizeFilename(swot.Fasa || '');
     await savePdfDoc(doc, `SWOT_${clean}_${cleanFasa}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1285,7 +1287,7 @@ export async function exportSwotAllUnitsPdf(swotList = [], tetapan = {}, scopeLa
     addPageFooters(doc, `Kompilasi Analisis SWOT (${isAll ? 'Semua Unit' : scopeLabel}) · Sesi ${sesi}`);
     await savePdfDoc(doc, `Kompilasi_SWOT_${cleanScope}_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1370,7 +1372,7 @@ export async function exportPertandinganPdf(rec, tetapan = {}, existingPopup = n
     const clean = sanitizeFilename(rec.Nama_Pertandingan || 'Pertandingan').slice(0, 45);
     await savePdfDoc(doc, `Laporan_Pertandingan_${clean}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1420,7 +1422,7 @@ export async function exportPertandinganAllPdf(pertandinganList = [], tetapan = 
     addPageFooters(doc, `Kompilasi Pertandingan Sekolah · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Kompilasi_Pertandingan_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1536,7 +1538,7 @@ export async function exportPenyertaanSinglePdf(rec, tetapan = {}, existingPopup
     const clean = sanitizeFilename(rec.Nama_Program || 'Penyertaan').slice(0, 45);
     await savePdfDoc(doc, `Penyertaan_${clean}_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1633,7 +1635,7 @@ export async function exportPenyertaanPdf(records = [], tetapan = {}, existingPo
     addPageFooters(doc, `Rekod Penyertaan & Pencapaian Keseluruhan · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Data_Penyertaan_Keseluruhan_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1641,12 +1643,6 @@ export async function exportPenyertaanPdf(records = [], tetapan = {}, existingPo
 /* ============================================================================
  * 6. SENARAI AJK MURID & SENARAI NAMA MURID (BY CLASS / BY UNIT)
  * ============================================================================ */
-
-function isAjkAppointed(entry) {
-  if (!entry) return false;
-  const nama = String(entry.nama || '').trim();
-  return Boolean(nama && nama !== '-' && entry.idMurid !== '-');
-}
 
 async function renderAjkOnCurrentPage(doc, ajkRec, tetapan = {}) {
   const startY = await drawFormalHeader(
@@ -1705,7 +1701,7 @@ export async function exportAjkPdf(ajkRec, tetapan = {}, existingPopup = null) {
     const clean = sanitizeFilename(ajkRec.Unit || 'Unit');
     await savePdfDoc(doc, `AJK_Murid_${clean}_${ajkRec.Sesi || '2027'}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1778,7 +1774,7 @@ export async function exportAjkAllUnitsPdf(unitsList, ajkList = [], tetapan = {}
     addPageFooters(doc, `Kompilasi AJK Murid Semua Unit · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Kompilasi_AJK_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -1924,19 +1920,7 @@ async function renderCartaOrganisasiPages(doc, ajkRec, tetapan = {}, selectedYea
     ? ajkRec.rows
     : safeParseJsonArray(ajkRec.Senarai_AJK_JSON);
 
-  const mapByKey = {};
-  const mapByJawatan = {};
-  list.forEach((item) => {
-    if (!item) return;
-    if (item.key) mapByKey[item.key] = item;
-    if (item.jawatan) mapByJawatan[String(item.jawatan).trim().toLowerCase()] = item;
-  });
-
-  const byKey = {};
-  JAWATAN_AJK_TEMPLATE.forEach((tpl) => {
-    const match = mapByKey[tpl.key] || mapByJawatan[tpl.jawatan.toLowerCase()];
-    byKey[tpl.key] = match || { key: tpl.key, jawatan: tpl.jawatan, idMurid: '-', nama: '-', kelas: '-' };
-  });
+  const byKey = buildAjkMapByKey(list);
 
   const yearsToRender = selectedYear === 'semua' ? ['6', '5', '4'] : [String(selectedYear)];
 
@@ -2090,7 +2074,7 @@ export async function exportCartaOrganisasiPdf(ajkRec, tetapan = {}, selectedYea
     const suffix = selectedYear === 'semua' ? '' : `_Tahun${selectedYear}`;
     await savePdfDoc(doc, `Carta_Organisasi_${clean}${suffix}_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -2119,7 +2103,7 @@ export async function exportCartaOrganisasiAllUnitsPdf(unitsList, ajkList = [], 
     addPageFooters(doc, `Kompilasi Carta Organisasi Semua Unit · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Kompilasi_Carta_Organisasi_Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -2196,7 +2180,7 @@ export async function exportStudentListPdf(title, subtitle, students, tetapan = 
     const clean = sanitizeFilename(subtitle || 'Senarai_Murid').slice(0, 45);
     await savePdfDoc(doc, `Senarai_Murid_${clean}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -2218,12 +2202,7 @@ export async function exportStudentListAllUnitsPdf(unitsList, students = [], tet
     );
 
     const summaryBody = unitsList.map((u, idx) => {
-      const members = students.filter(
-        (m) =>
-          m.Unit_Beruniform === u.nama ||
-          m.Kelab_Persatuan === u.nama ||
-          m.Sukan_Permainan === u.nama
-      );
+      const members = students.filter((m) => isStudentInUnit(m, u.nama));
       const lelaki = members.filter((m) => m.Jantina === 'L').length;
       const perempuan = members.filter((m) => m.Jantina === 'P').length;
       return [idx + 1, u.kategori, u.nama, lelaki, perempuan, members.length];
@@ -2248,12 +2227,7 @@ export async function exportStudentListAllUnitsPdf(unitsList, students = [], tet
 
     for (const u of unitsList) {
       const members = students
-        .filter(
-          (m) =>
-            m.Unit_Beruniform === u.nama ||
-            m.Kelab_Persatuan === u.nama ||
-            m.Sukan_Permainan === u.nama
-        )
+        .filter((m) => isStudentInUnit(m, u.nama))
         .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
 
       doc.addPage('a4', 'portrait');
@@ -2301,7 +2275,7 @@ export async function exportStudentListAllUnitsPdf(unitsList, students = [], tet
     addPageFooters(doc, `Senarai Ahli Semua ${unitsList.length} Unit${cohortSuffix} · SK Subang Jaya (Sesi ${sesi})`);
     await savePdfDoc(doc, `Senarai_Ahli_${prefix}Semua_Unit_SKSJ_${sesi}.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }
@@ -2540,7 +2514,7 @@ export async function exportESijilBatch(recipients, meta = {}, tetapan = {}, exi
     });
     await savePdfDoc(doc, `ESijil_${safeBase}_${enriched.length}murid.pdf`, popup);
   } catch (err) {
-    try { popup?.close(); } catch {}
+    if (!existingPopup) { try { popup?.close(); } catch {} }
     throw err;
   }
 }

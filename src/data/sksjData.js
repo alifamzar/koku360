@@ -20,9 +20,9 @@ export const SCHOOL_INFO = {
 };
 
 export const CATEGORIES = [
-  { id: 'Unit Beruniform', label: 'Unit Beruniform', short: 'UB', color: 'blue' },
-  { id: 'Kelab & Persatuan', label: 'Kelab & Persatuan', short: 'KP', color: 'emerald' },
-  { id: 'Sukan & Permainan', label: 'Sukan & Permainan', short: 'SP', color: 'amber' },
+  { id: 'Unit Beruniform', label: 'Unit Beruniform', short: 'UB' },
+  { id: 'Kelab & Persatuan', label: 'Kelab & Persatuan', short: 'KP' },
+  { id: 'Sukan & Permainan', label: 'Sukan & Permainan', short: 'SP' },
 ];
 
 export const UNITS = [
@@ -377,6 +377,55 @@ export function formatTarikhBM(isoDate) {
 
 export function getUnitMeta(unitName) {
   return UNITS.find((u) => u.nama === unitName || u.id === unitName || u.singkatan === unitName);
+}
+
+/**
+ * Semak sama ada seorang murid menganggotai unit kokurikulum tertentu
+ * (merentas Unit Beruniform, Kelab & Persatuan, atau Sukan & Permainan).
+ */
+export function isStudentInUnit(student, unitName) {
+  if (!student || !unitName) return false;
+  return (
+    student.Unit_Beruniform === unitName ||
+    student.Kelab_Persatuan === unitName ||
+    student.Sukan_Permainan === unitName
+  );
+}
+
+/**
+ * Semak sama ada satu entri jawatan AJK benar-benar mempunyai lantikan murid (bukan kosong atau "-").
+ */
+export function isAjkAppointed(entry) {
+  if (!entry) return false;
+  const nama = String(entry.nama || '').trim();
+  return Boolean(nama && nama !== '-' && entry.idMurid !== '-');
+}
+
+/**
+ * Petakan senarai AJK kepada objek kunci templat rasmi (`PENGERUSI6`, `AJK14`, dsb.).
+ */
+export function buildAjkMapByKey(entries = []) {
+  const mapByKey = {};
+  const mapByJawatan = {};
+  (Array.isArray(entries) ? entries : []).forEach((item) => {
+    if (!item) return;
+    if (item.key) mapByKey[item.key] = item;
+    if (item.jawatan) mapByJawatan[String(item.jawatan).trim().toLowerCase()] = item;
+  });
+
+  const resolved = {};
+  JAWATAN_AJK_TEMPLATE.forEach((tpl) => {
+    const match = mapByKey[tpl.key] || mapByJawatan[tpl.jawatan.toLowerCase()];
+    resolved[tpl.key] = match || {
+      key: tpl.key,
+      tahun: tpl.tahun,
+      jawatan: tpl.jawatan,
+      idMurid: '-',
+      nama: '-',
+      kelas: '-',
+    };
+  });
+  return resolved;
 }
 
 /**

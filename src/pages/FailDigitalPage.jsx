@@ -121,7 +121,10 @@ export default function FailDigitalPage() {
         <div className="relative w-full lg:w-64">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
           <input
+            id="fail-digital-search"
+            name="failDigitalSearch"
             type="text"
+            aria-label="Cari unit fail digital"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Cari unit..."

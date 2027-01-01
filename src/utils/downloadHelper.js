@@ -22,11 +22,55 @@ export function isWhatsAppOrInAppBrowser() {
 
 export function sanitizeFilename(name, fallback = 'dokumen_koku360') {
   const cleaned = String(name || '')
-    .replace(/[<>:"/\\|?*\x00-\x1F·•–—]+/g, '_')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036F]/g, '') // buang tanda diakritik
+    .replace(/[\u200B-\u200D\uFE0E\uFE0F\uFEFF]/g, '') // zero-width & variation selectors
+    .replace(/[\uD800-\uDFFF]/g, '') // buang surrogate pairs (emoji)
+    .replace(/[^\x20-\x7E]/g, '_') // kekalkan aksara ASCII selamat untuk semua OS/pelayar
+    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_')
     .replace(/\s+/g, '_')
     .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '');
+    .replace(/^[_.-]+|[_.-]+$/g, '');
   return cleaned || fallback;
+}
+
+const POPUP_BASE_CSS =
+  'body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f7f8fa;color:#0f172a;margin:0;padding:20px}' +
+  '.box{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:26px 28px;max-width:440px;width:100%;text-align:center;box-shadow:0 8px 28px rgba(15,23,42,.08)}' +
+  '.bar{height:4px;background:linear-gradient(90deg,#a91d26 50%,#d4a017 50%);border-radius:99px;margin-bottom:18px}' +
+  '.fname{font-size:12.5px;color:#475569;word-break:break-all;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin:10px 0 16px}' +
+  '.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}' +
+  '.btn{display:inline-block;padding:10px 18px;border-radius:10px;background:#a91d26;color:#fff;text-decoration:none;font-weight:600;font-size:13px}' +
+  '.btn-sec{display:inline-block;padding:10px 16px;border-radius:10px;background:#fff;color:#1e293b;border:1px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13px}' +
+  '.hint{font-size:11.5px;color:#64748b;margin-top:14px}';
+
+function renderPopupShell(popup, titleText, buildBoxContent) {
+  const doc = popup.document;
+  doc.documentElement.lang = 'ms';
+  doc.title = titleText;
+
+  if (doc.head) {
+    doc.head.textContent = '';
+    const metaCharset = doc.createElement('meta');
+    metaCharset.setAttribute('charset', 'utf-8');
+    const metaViewport = doc.createElement('meta');
+    metaViewport.name = 'viewport';
+    metaViewport.content = 'width=device-width,initial-scale=1';
+    const style = doc.createElement('style');
+    style.textContent = POPUP_BASE_CSS;
+    doc.head.append(metaCharset, metaViewport, style);
+  }
+
+  if (doc.body) {
+    doc.body.textContent = '';
+    const box = doc.createElement('div');
+    box.className = 'box';
+    const bar = doc.createElement('div');
+    bar.className = 'bar';
+    box.appendChild(bar);
+    buildBoxContent(doc, box);
+    doc.body.appendChild(box);
+  }
 }
 
 /**
@@ -38,18 +82,15 @@ export function prepareIframeDownloadPopup() {
   try {
     const popup = window.open('', '_blank');
     if (popup && !popup.closed) {
-      popup.document.open();
-      popup.document.write(
-        '<!doctype html><html lang="ms"><head><meta charset="utf-8"/>' +
-          '<meta name="viewport" content="width=device-width,initial-scale=1"/>' +
-          '<title>Menjana Fail Koku360...</title>' +
-          '<style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f7f8fa;color:#0f172a;margin:0;padding:20px}' +
-          '.box{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:26px 28px;max-width:420px;width:100%;text-align:center;box-shadow:0 8px 28px rgba(15,23,42,.08)}' +
-          '.bar{height:4px;background:linear-gradient(90deg,#a91d26 50%,#d4a017 50%);border-radius:99px;margin-bottom:18px}</style></head>' +
-          '<body><div class="box"><div class="bar"></div><h2 style="margin:0 0 6px;font-size:16px">Sedang Menjana Dokumen...</h2>' +
-          '<p style="margin:0;font-size:12.5px;color:#64748b">Sila tunggu sebentar, fail akan dimuat turun secara automatik.</p></div></body></html>'
-      );
-      popup.document.close();
+      renderPopupShell(popup, 'Menjana Fail Koku360...', (doc, box) => {
+        const heading = doc.createElement('h2');
+        heading.style.cssText = 'margin:0 0 6px;font-size:16px';
+        heading.textContent = 'Sedang Menjana Dokumen...';
+        const desc = doc.createElement('p');
+        desc.style.cssText = 'margin:0;font-size:12.5px;color:#64748b';
+        desc.textContent = 'Sila tunggu sebentar, fail akan dimuat turun secara automatik.';
+        box.append(heading, desc);
+      });
       return popup;
     }
   } catch {}
@@ -107,32 +148,46 @@ export async function triggerBlobDownload(blob, rawFilename, options = {}) {
         const popupBlob = new popup.Blob([bytes], { type: blob.type || 'application/octet-stream' });
         const popupUrl = popup.URL.createObjectURL(popupBlob);
         const isPdf = blob.type === 'application/pdf';
-        const safeTitle = filename.replace(/[<>&"']/g, '');
-        const viewBtn = isPdf
-          ? `<a class="btn-sec" href="${popupUrl}" rel="noopener">Papar PDF di Tab Ini</a>`
-          : '';
+        let downloadLink = null;
 
-        popup.document.open();
-        popup.document.write(
-          `<!doctype html><html lang="ms"><head><meta charset="utf-8"/>` +
-            `<meta name="viewport" content="width=device-width,initial-scale=1"/>` +
-            `<title>${safeTitle}</title>` +
-            `<style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f7f8fa;color:#0f172a;margin:0;padding:20px}` +
-            `.box{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:26px 28px;max-width:440px;width:100%;text-align:center;box-shadow:0 8px 28px rgba(15,23,42,.08)}` +
-            `.bar{height:4px;background:linear-gradient(90deg,#a91d26 50%,#d4a017 50%);border-radius:99px;margin-bottom:18px}` +
-            `.fname{font-size:12.5px;color:#475569;word-break:break-all;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin:10px 0 16px}` +
-            `.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}` +
-            `.btn{display:inline-block;padding:10px 18px;border-radius:10px;background:#a91d26;color:#fff;text-decoration:none;font-weight:600;font-size:13px}` +
-            `.btn-sec{display:inline-block;padding:10px 16px;border-radius:10px;background:#fff;color:#1e293b;border:1px solid #cbd5e1;text-decoration:none;font-weight:600;font-size:13px}` +
-            `.hint{font-size:11.5px;color:#64748b;margin-top:14px}</style></head>` +
-            `<body><div class="box"><div class="bar"></div>` +
-            `<h2 style="margin:0;font-size:17px">Fail Koku360 Sedia Dimuat Turun</h2>` +
-            `<div class="fname">${safeTitle}</div>` +
-            `<div class="actions"><a id="dl" class="btn" href="${popupUrl}" download="${safeTitle}">Muat Turun Fail</a>${viewBtn}</div>` +
-            `<p class="hint">Muat turun bermula secara automatik. Anda boleh menutup tab ini selepas selesai.</p></div>` +
-            `<script>var a=document.getElementById('dl');if(a)a.click();</script></body></html>`
-        );
-        popup.document.close();
+        renderPopupShell(popup, filename, (doc, box) => {
+          const heading = doc.createElement('h2');
+          heading.style.cssText = 'margin:0;font-size:17px';
+          heading.textContent = 'Fail Koku360 Sedia Dimuat Turun';
+
+          const fnameDiv = doc.createElement('div');
+          fnameDiv.className = 'fname';
+          fnameDiv.textContent = filename;
+
+          const actions = doc.createElement('div');
+          actions.className = 'actions';
+
+          downloadLink = doc.createElement('a');
+          downloadLink.id = 'dl';
+          downloadLink.className = 'btn';
+          downloadLink.href = popupUrl;
+          downloadLink.setAttribute('download', filename);
+          downloadLink.textContent = 'Muat Turun Fail';
+          actions.appendChild(downloadLink);
+
+          if (isPdf) {
+            const viewLink = doc.createElement('a');
+            viewLink.className = 'btn-sec';
+            viewLink.href = popupUrl;
+            viewLink.rel = 'noopener';
+            viewLink.textContent = 'Papar PDF di Tab Ini';
+            actions.appendChild(viewLink);
+          }
+
+          const hint = doc.createElement('p');
+          hint.className = 'hint';
+          hint.textContent =
+            'Muat turun bermula secara automatik. Anda boleh menutup tab ini selepas selesai.';
+
+          box.append(heading, fnameDiv, actions, hint);
+        });
+
+        downloadLink?.click();
         try {
           popup.addEventListener('beforeunload', () => {
             try {

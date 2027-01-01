@@ -79,6 +79,7 @@ export default function AccessGate({ onUnlock }) {
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="portal-passcode"
+                  name="portalPasscode"
                   type={showPin ? 'text' : 'password'}
                   inputMode="numeric"
                   autoComplete="off"

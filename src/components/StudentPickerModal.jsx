@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, Search, Square, Users, X } from 'lucide-react';
-import { UNITS } from '../data/sksjData';
+import { UNITS, isStudentInUnit } from '../data/sksjData';
 
 function buildPickedMap(initialSelected = []) {
   const map = {};
@@ -69,11 +69,7 @@ export default function StudentPickerModal({
     const q = search.trim().toLowerCase();
     return students.filter((s) => {
       if (filterMode === 'unit' && selectedUnit) {
-        const matchUnit =
-          s.Unit_Beruniform === selectedUnit ||
-          s.Kelab_Persatuan === selectedUnit ||
-          s.Sukan_Permainan === selectedUnit;
-        if (!matchUnit) return false;
+        if (!isStudentInUnit(s, selectedUnit)) return false;
       }
       if (filterMode === 'kelas' && selectedKelas && s.Kelas !== selectedKelas) return false;
       if (q) {
@@ -91,11 +87,7 @@ export default function StudentPickerModal({
     nama: s.Nama,
     kelas: s.Kelas,
     unit:
-      filterMode === 'unit' &&
-      selectedUnit &&
-      (s.Unit_Beruniform === selectedUnit ||
-        s.Kelab_Persatuan === selectedUnit ||
-        s.Sukan_Permainan === selectedUnit)
+      filterMode === 'unit' && selectedUnit && isStudentInUnit(s, selectedUnit)
         ? selectedUnit
         : s.Unit_Beruniform || s.Kelab_Persatuan || s.Sukan_Permainan || '',
   });
@@ -171,7 +163,10 @@ export default function StudentPickerModal({
             <div className="relative">
               <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
               <input
+                id="picker-search"
+                name="pickerSearch"
                 type="text"
+                aria-label="Cari nama murid"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari nama murid..."
@@ -180,6 +175,9 @@ export default function StudentPickerModal({
             </div>
 
             <select
+              id="picker-filter-mode"
+              name="pickerFilterMode"
+              aria-label="Mod tapisan murid"
               value={filterMode}
               onChange={(e) => setFilterMode(e.target.value)}
               className="k-input"
@@ -191,6 +189,9 @@ export default function StudentPickerModal({
 
             {filterMode === 'unit' ? (
               <select
+                id="picker-unit"
+                name="pickerUnit"
+                aria-label="Pilih unit kokurikulum"
                 value={selectedUnit}
                 onChange={(e) => setSelectedUnit(e.target.value)}
                 className="k-input"
@@ -204,6 +205,9 @@ export default function StudentPickerModal({
               </select>
             ) : filterMode === 'kelas' ? (
               <select
+                id="picker-kelas"
+                name="pickerKelas"
+                aria-label="Pilih kelas murid"
                 value={selectedKelas}
                 onChange={(e) => setSelectedKelas(e.target.value)}
                 className="k-input"

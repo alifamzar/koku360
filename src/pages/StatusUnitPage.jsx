@@ -7,7 +7,7 @@ import {
   ClipboardCheck,
   Trophy,
 } from 'lucide-react';
-import { CATEGORIES, SCHOOL_INFO, UNITS } from '../data/sksjData';
+import { CATEGORIES, SCHOOL_INFO, UNITS, isStudentInUnit } from '../data/sksjData';
 
 function resolveUnitDriveLink(unit, activeSesi) {
   const drive = unit.drive || {};
@@ -38,12 +38,7 @@ export default function StatusUnitPage({ db, onOpenUnitAction }) {
         (db.ajk || []).find(
           (a) => a.Unit === u.nama && String(a.Sesi || '') === String(activeSesi)
         ) || (db.ajk || []).find((a) => a.Unit === u.nama);
-      const members = (db.murid || []).filter(
-        (m) =>
-          m.Unit_Beruniform === u.nama ||
-          m.Kelab_Persatuan === u.nama ||
-          m.Sukan_Permainan === u.nama
-      ).length;
+      const members = (db.murid || []).filter((m) => isStudentInUnit(m, u.nama)).length;
 
       const incompleteRph = rphs.filter(
         (r) => !String(r.Tajuk || '').trim() || !String(r.Objektif || '').trim() || !String(r.Refleksi || '').trim()

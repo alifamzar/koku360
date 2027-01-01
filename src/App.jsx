@@ -124,6 +124,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
   const [toast, setToast] = useState(null);
+  const [errorResetSeq, setErrorResetSeq] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [waBannerDismissed, setWaBannerDismissed] = useState(false);
   const hasUnsavedChangesRef = useRef(false);
@@ -637,10 +638,11 @@ export default function App() {
             </div>
           ) : (
             <ErrorBoundary
-              resetKey={page}
+              key={`${page}:${errorResetSeq}`}
+              resetKey={`${page}:${errorResetSeq}`}
               title={`Gangguan Paparan · ${PAGE_LABELS[page] || 'Halaman'}`}
               resetLabel="Cuba Muat Semula Halaman"
-              onReset={() => setPage((p) => p)}
+              onReset={() => setErrorResetSeq((n) => n + 1)}
             >
               <Suspense
                 fallback={

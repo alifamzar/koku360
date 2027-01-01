@@ -3,7 +3,7 @@ import {
   getSessionAdminPasscode,
   getSessionPortalPasscode,
 } from '../config/appConfig';
-import { calcKehadiranPeratus, createClientRecordId } from '../data/sksjData';
+import { createClientRecordId } from '../data/sksjData';
 
 const DEMO_DB_KEY = 'koku360_demo_db_v2';
 const DEMO_T3_DB_KEY = 'koku360_demo_t3_db_v2';
@@ -599,101 +599,6 @@ async function runDemoMutation(action, payload) {
   let result = {};
 
   switch (action) {
-    case 'saveAttendance': {
-      const p = Number(data.perjumpaan);
-      const sesiId = data.sesiId || `${slug(data.unit)}_P${p}`;
-      const records = data.records || [];
-      const hadirCount = records.filter((r) => r.status === 'H' || r.status === 'W').length;
-      const total = records.length;
-      const peratus = total > 0 ? Math.round((hadirCount / total) * 1000) / 10 : 0;
-
-      upsertByKey(db.kehadiranSesi, 'Sesi_ID', {
-        Sesi_ID: sesiId,
-        Unit: data.unit,
-        Kategori: data.kategori,
-        Perjumpaan: p,
-        Tarikh: data.tarikh || '',
-        Hari: data.hari || '',
-        Masa: data.masa || '',
-        Tempat: data.tempat || '',
-        Guru_Hadir: data.guruHadir || '',
-        Jumlah_Guru: data.jumlahGuru || '',
-        Hadir_Murid: hadirCount,
-        Jumlah_Murid: total,
-        Peratus: peratus,
-        Catatan: data.catatan || '',
-        Kemaskini: now,
-        Status: 'ACTIVE',
-      });
-
-      const minP = Math.max(1, Number(db.tetapan?.min_perjumpaan || 12));
-      records.forEach((rec) => {
-        const keyId = `${rec.idMurid}__${slug(data.unit)}`;
-        let existing = db.kehadiranMurid.find((r) => r.Key_ID === keyId);
-        if (!existing) {
-          existing = {
-            Key_ID: keyId,
-            ID_Murid: rec.idMurid,
-            Nama: rec.nama,
-            Kelas: rec.kelas,
-            Kategori: data.kategori,
-            Unit: data.unit,
-            P1: '', P2: '', P3: '', P4: '', P5: '', P6: '', P7: '', P8: '', P9: '', P10: '',
-            P11: '', P12: '', P13: '', P14: '', P15: '',
-            Jumlah_Hadir: 0,
-            Jumlah_Sesi: 0,
-            Peratus: 0,
-          };
-          db.kehadiranMurid.push(existing);
-        }
-        existing.Nama = rec.nama || existing.Nama;
-        existing.Kelas = rec.kelas || existing.Kelas;
-        existing[`P${p}`] = rec.status || '';
-        let jHadir = 0;
-        let jSesi = 0;
-        for (let k = 1; k <= 15; k++) {
-          const v = String(existing[`P${k}`] || '').toUpperCase();
-          if (v) {
-            jSesi++;
-            if (v === 'H' || v === 'W') jHadir++;
-          }
-        }
-        existing.Jumlah_Hadir = jHadir;
-        existing.Jumlah_Sesi = jSesi;
-        existing.Peratus = calcKehadiranPeratus(jHadir, minP);
-      });
-      result = { sesiId, hadir: hadirCount, jumlah: total, peratus };
-      break;
-    }
-
-    case 'deleteAttendance': {
-      const targetSesi = db.kehadiranSesi.find((s) => String(s.Sesi_ID) === String(payload.id));
-      removeByKey(db.kehadiranSesi, 'Sesi_ID', payload.id);
-      if (targetSesi) {
-        const minP = Math.max(1, Number(db.tetapan?.min_perjumpaan || 12));
-        const pKey = `P${Number(targetSesi.Perjumpaan)}`;
-        db.kehadiranMurid.forEach((row) => {
-          if (row.Unit === targetSesi.Unit) {
-            row[pKey] = '';
-            let jHadir = 0;
-            let jSesi = 0;
-            for (let k = 1; k <= 15; k++) {
-              const v = String(row[`P${k}`] || '').toUpperCase();
-              if (v) {
-                jSesi++;
-                if (v === 'H' || v === 'W') jHadir++;
-              }
-            }
-            row.Jumlah_Hadir = jHadir;
-            row.Jumlah_Sesi = jSesi;
-            row.Peratus = calcKehadiranPeratus(jHadir, minP);
-          }
-        });
-      }
-      result = { deleted: true };
-      break;
-    }
-
     case 'saveRph': {
       const p = Number(data.perjumpaan);
       const rphId = data.rphId || `${slug(data.unit)}_P${p}`;

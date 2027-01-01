@@ -38,6 +38,32 @@ var AUTH_LOCK_SECONDS = 120; // 2 minit had cubaan salah untuk Admin
 var PORTAL_AUTH_MAX_ATTEMPTS = 30;
 var PORTAL_AUTH_LOCK_SECONDS = 120; // 2 minit had cubaan salah untuk Portal Guru
 var SENSITIVE_TETAPAN_KEYS = { admin_passcode: true, portal_passcode: true };
+var ALLOWED_TETAPAN_KEYS = {
+  nama_sekolah: true,
+  alamat_sekolah: true,
+  motto_sekolah: true,
+  sesi: true,
+  guru_besar: true,
+  pk_koku: true,
+  min_perjumpaan: true,
+  max_perjumpaan: true,
+  arkib_folder_id: true,
+  kehadiran_sheet_url: true,
+  kehadiran_sheet_id: true,
+  kehadiran_t3_sheet_url: true,
+  kehadiran_t3_sheet_id: true,
+  gb_signature_dataurl: true,
+  makluman_json: true
+};
+var ALLOWED_OPR_IMAGE_MIMES = {
+  'image/jpeg': true,
+  'image/jpg': true,
+  'image/png': true,
+  'image/webp': true
+};
+var MAX_OPR_IMAGES = 4;
+var MAX_OPR_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB setiap gambar (selepas mampatan klien ~100-250 KB)
+var MAX_OPR_PDF_BYTES = 12 * 1024 * 1024;  // 12 MB bagi 1 fail PDF OPR
 
 // Pemetaan nama rasmi unit -> nama tab dalam Google Sheets Kehadiran (gas/KehadiranSheet.gs)
 var EXTERNAL_UNIT_TABS = [
@@ -260,21 +286,40 @@ function doPost(e) {
     return jsonResponse_({ ok: true, valid: validAdmin });
   }
 
-  // Helper pengesahan peranan bagi semua permintaan lain
+  // Helper pengesahan peranan bagi semua permintaan lain (dilindungi had cubaan anti brute-force)
   var reqAdmin = String(payload.adminPasscode || '').trim();
   var reqPortal = String(payload.portalPasscode || '').trim();
-  var isAdminAuth = reqAdmin !== '' && verifyStoredPasscode_(ssAuth, 'admin', reqAdmin);
+  var adminRateLimitMsg = reqAdmin !== '' ? checkAuthRateLimit_('admin', AUTH_MAX_ATTEMPTS) : '';
+  var portalRateLimitMsg = reqPortal !== '' ? checkAuthRateLimit_('portal', PORTAL_AUTH_MAX_ATTEMPTS) : '';
+
+  var isAdminAuth =
+    !adminRateLimitMsg && reqAdmin !== '' && verifyStoredPasscode_(ssAuth, 'admin', reqAdmin);
+  if (isAdminAuth) {
+    clearAuthFailures_('admin');
+  } else if (reqAdmin !== '' && !adminRateLimitMsg) {
+    recordAuthFailure_('admin', AUTH_LOCK_SECONDS);
+  }
+
   var isPortalAuth =
     isAdminAuth ||
-    (reqPortal !== '' &&
+    (!portalRateLimitMsg &&
+      reqPortal !== '' &&
       (verifyStoredPasscode_(ssAuth, 'portal', reqPortal) ||
         verifyStoredPasscode_(ssAuth, 'admin', reqPortal)));
+  if (isPortalAuth && reqPortal !== '') {
+    clearAuthFailures_('portal');
+  } else if (!isPortalAuth && reqPortal !== '' && !portalRateLimitMsg) {
+    recordAuthFailure_('portal', PORTAL_AUTH_LOCK_SECONDS);
+  }
+
+  var portalAuthErr = portalRateLimitMsg || 'Akses ditolak: Kod laluan portal tidak sah.';
+  var adminAuthErr = adminRateLimitMsg || 'Akses ditolak: Kata laluan Admin tidak sah.';
 
   // 3. Operasi BACAAN bersahkan (tanpa LockService supaya guru ramai boleh baca serentak; dilindungi cacheVersion)
   try {
     if (action === 'bootstrap') {
       if (!isPortalAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+        return jsonResponse_({ ok: false, error: portalAuthErr });
       }
       var noCache = Boolean(payload.fresh);
       if (!noCache) {
@@ -291,7 +336,7 @@ function doPost(e) {
 
     if (action === 'unitAttendance') {
       if (!isPortalAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+        return jsonResponse_({ ok: false, error: portalAuthErr });
       }
       var unitName = String(payload.unit || '').trim();
       if (!unitName) return jsonResponse_({ ok: false, error: 'Parameter unit diperlukan.' });
@@ -311,7 +356,7 @@ function doPost(e) {
 
     if (action === 'tahun3Bootstrap') {
       if (!isPortalAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+        return jsonResponse_({ ok: false, error: portalAuthErr });
       }
       var noCacheT3 = Boolean(payload.fresh);
       if (!noCacheT3) {
@@ -328,7 +373,7 @@ function doPost(e) {
 
     if (action === 'tahun3UnitAttendance') {
       if (!isPortalAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+        return jsonResponse_({ ok: false, error: portalAuthErr });
       }
       var t3UnitName = String(payload.unit || '').trim();
       if (!t3UnitName) return jsonResponse_({ ok: false, error: 'Parameter unit diperlukan.' });
@@ -348,7 +393,7 @@ function doPost(e) {
 
     if (action === 'testKehadiranSheet') {
       if (!isAdminAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kata laluan Admin diperlukan untuk menguji pautan Sheets.' });
+        return jsonResponse_({ ok: false, error: adminRateLimitMsg || 'Akses ditolak: Kata laluan Admin diperlukan untuk menguji pautan Sheets.' });
       }
       var targetUrl = String(payload.url || '').trim();
       var info = testExternalKehadiranSheet_(targetUrl, false);
@@ -357,7 +402,7 @@ function doPost(e) {
 
     if (action === 'testTahun3Sheet') {
       if (!isAdminAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kata laluan Admin diperlukan untuk menguji pautan Sheets Tahun 3.' });
+        return jsonResponse_({ ok: false, error: adminRateLimitMsg || 'Akses ditolak: Kata laluan Admin diperlukan untuk menguji pautan Sheets Tahun 3.' });
       }
       var targetT3Url = String(payload.url || '').trim();
       var t3Info = testExternalKehadiranSheet_(targetT3Url, true);
@@ -366,7 +411,7 @@ function doPost(e) {
 
     if (action === 'resolveDriveImages') {
       if (!isPortalAuth) {
-        return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+        return jsonResponse_({ ok: false, error: portalAuthErr });
       }
       return jsonResponse_({ ok: true, images: resolveDriveImagesBase64_(ssAuth, payload.urls || []) });
     }
@@ -385,16 +430,17 @@ function doPost(e) {
     saveTetapan: true,
     toggleSemakLaporan: true,
     changeAdminPasscode: true,
-    changePortalPasscode: true
+    changePortalPasscode: true,
+    cleanupDeletedOprFiles: true
   };
 
   if (ADMIN_ACTIONS[action]) {
     if (!isAdminAuth) {
-      return jsonResponse_({ ok: false, error: 'Akses ditolak: Kata laluan Admin tidak sah.' });
+      return jsonResponse_({ ok: false, error: adminAuthErr });
     }
   } else {
     if (!isPortalAuth) {
-      return jsonResponse_({ ok: false, error: 'Akses ditolak: Kod laluan portal tidak sah.' });
+      return jsonResponse_({ ok: false, error: portalAuthErr });
     }
   }
 
@@ -414,6 +460,7 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   var hasLock = lock.tryLock(25000);
   if (!hasLock) {
+    trashDriveFilesQuietly_(preparedOpr && preparedOpr.createdFileIds);
     return jsonResponse_({
       ok: false,
       error: 'Pelayan sibuk seketika (ramai guru menyimpan serentak). Sila klik Simpan semula.'
@@ -424,12 +471,6 @@ function doPost(e) {
     var result = null;
 
     switch (action) {
-      case 'saveAttendance':
-        result = handleSaveAttendance_(payload.data);
-        break;
-      case 'deleteAttendance':
-        result = handleDeleteAttendance_(payload.id);
-        break;
       case 'saveRph':
         result = handleSaveRph_(payload.data);
         break;
@@ -451,6 +492,9 @@ function doPost(e) {
         break;
       case 'deleteLaporanAktiviti':
         result = handleSoftDelete_('Laporan_Aktiviti', 'ID', payload.id);
+        break;
+      case 'cleanupDeletedOprFiles':
+        result = cleanupDeletedOprDriveFiles();
         break;
       case 'savePenyertaan':
         result = handleSavePenyertaan_(payload.data);
@@ -512,6 +556,7 @@ function doPost(e) {
     clearAllCaches_();
     return jsonResponse_({ ok: true, result: result, timestamp: new Date().toISOString() });
   } catch (err) {
+    trashDriveFilesQuietly_(preparedOpr && preparedOpr.createdFileIds);
     return jsonResponse_({ ok: false, error: err.message || String(err) });
   } finally {
     lock.releaseLock();
@@ -622,18 +667,6 @@ function ensureTabsExist_(ss) {
   if (!ss.getSheetByName('Tetapan') || !ss.getSheetByName('RPH')) {
     setupDatabase();
   }
-}
-
-function hasAnyTakwimDates_(takwimObj) {
-  if (!takwimObj) return false;
-  var cats = ['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'];
-  for (var i = 0; i < cats.length; i++) {
-    var list = takwimObj[cats[i]] || [];
-    for (var j = 0; j < list.length; j++) {
-      if (list[j] && String(list[j].tarikh || '').trim()) return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -757,103 +790,6 @@ function calcKehadiranPeratus_(jHadir, minPerjumpaan) {
   return Math.round((hadir / target) * 1000) / 10;
 }
 
-function handleSaveAttendance_(data) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sesiSheet = ss.getSheetByName('Kehadiran_Sesi');
-  var muridSheet = ss.getSheetByName('Kehadiran_Murid');
-  var minPerjumpaan = getMinPerjumpaan_(ss);
-
-  var perjumpaan = Number(data.perjumpaan);
-  if (perjumpaan < 1 || perjumpaan > 15) {
-    throw new Error('Nombor perjumpaan mesti antara 1 hingga 15.');
-  }
-
-  var sesiId = data.sesiId || (slug_(data.unit) + '_P' + perjumpaan);
-  var now = new Date().toISOString();
-  var records = data.records || []; // [{ idMurid, nama, kelas, status: 'H'|'TH' }]
-
-  var hadirCount = 0;
-  records.forEach(function (r) {
-    if (r.status === 'H' || r.status === 'W') hadirCount++;
-  });
-  var totalMurid = records.length;
-  var peratus = totalMurid > 0 ? Math.round((hadirCount / totalMurid) * 1000) / 10 : 0;
-
-  var sesiRow = {
-    Sesi_ID: sesiId,
-    Unit: data.unit,
-    Kategori: data.kategori,
-    Perjumpaan: perjumpaan,
-    Tarikh: data.tarikh || '',
-    Hari: data.hari || '',
-    Masa: data.masa || '',
-    Tempat: data.tempat || '',
-    Guru_Hadir: data.guruHadir || '',
-    Jumlah_Guru: data.jumlahGuru || '',
-    Hadir_Murid: hadirCount,
-    Jumlah_Murid: totalMurid,
-    Peratus: peratus,
-    Catatan: data.catatan || '',
-    Kemaskini: now,
-    Status: 'ACTIVE'
-  };
-  upsertRow_(sesiSheet, 'Kehadiran_Sesi', 'Sesi_ID', sesiRow);
-
-  // Kemaskini matriks Kehadiran_Murid secara batch (sangat pantas!)
-  var headers = SCHEMA.Kehadiran_Murid;
-  var pColIndex = headers.indexOf('P' + perjumpaan);
-  var allValues = muridSheet.getDataRange().getValues();
-  var existingMap = {};
-  for (var i = 1; i < allValues.length; i++) {
-    existingMap[String(allValues[i][0])] = i; // index dalam allValues
-  }
-
-  var newRows = [];
-  records.forEach(function (rec) {
-    var keyId = String(rec.idMurid) + '__' + slug_(data.unit);
-    var idx = existingMap[keyId];
-    var rowArr;
-    if (idx !== undefined) {
-      rowArr = allValues[idx];
-      rowArr[2] = rec.nama || rowArr[2];
-      rowArr[3] = rec.kelas || rowArr[3];
-      rowArr[pColIndex] = rec.status || '';
-    } else {
-      rowArr = new Array(headers.length).fill('');
-      rowArr[0] = keyId;
-      rowArr[1] = rec.idMurid;
-      rowArr[2] = rec.nama;
-      rowArr[3] = rec.kelas;
-      rowArr[4] = data.kategori;
-      rowArr[5] = data.unit;
-      rowArr[pColIndex] = rec.status || '';
-      newRows.push(rowArr);
-    }
-    // Kira semula Jumlah_Hadir, Jumlah_Sesi, Peratus bagi murid ini
-    var jHadir = 0;
-    var jSesi = 0;
-    for (var p = 6; p <= 20; p++) {
-      var val = String(rowArr[p] || '').trim().toUpperCase();
-      if (val) {
-        jSesi++;
-        if (val === 'H' || val === 'W') jHadir++;
-      }
-    }
-    rowArr[21] = jHadir;
-    rowArr[22] = jSesi;
-    rowArr[23] = calcKehadiranPeratus_(jHadir, minPerjumpaan);
-  });
-
-  if (allValues.length > 1) {
-    muridSheet.getRange(2, 1, allValues.length - 1, headers.length).setValues(allValues.slice(1));
-  }
-  if (newRows.length > 0) {
-    muridSheet.getRange(muridSheet.getLastRow() + 1, 1, newRows.length, headers.length).setValues(newRows);
-  }
-
-  return { sesiId: sesiId, hadir: hadirCount, jumlah: totalMurid, peratus: peratus };
-}
-
 function handleSaveRph_(data) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('RPH');
@@ -965,7 +901,10 @@ function prepareLaporanAktivitiUploads_(ss, data) {
     }
   }
 
-  var rawImages = Array.isArray(data.gambarList) ? data.gambarList : [];
+  var rawImages = Array.isArray(data.gambarList) ? data.gambarList.filter(Boolean) : [];
+  if (rawImages.length > MAX_OPR_IMAGES) {
+    throw new Error('Maksimum ' + MAX_OPR_IMAGES + ' keping gambar aktiviti dibenarkan.');
+  }
   var hasNewImageUpload = rawImages.some(function (imgItem) {
     return typeof imgItem === 'string' && imgItem.indexOf('data:image/') === 0;
   });
@@ -973,26 +912,42 @@ function prepareLaporanAktivitiUploads_(ss, data) {
   var folder = needsDrive ? getOrCreateArchiveFolderFast_(ss, 'Laporan_Aktiviti') : null;
 
   var savedImages = [];
-  rawImages.forEach(function (imgItem, idx) {
-    if (typeof imgItem === 'string' && imgItem.indexOf('data:image/') === 0 && folder) {
-      var url = saveDataUrlToDrive_(folder, imgItem, id + '_img' + (idx + 1) + '.jpg');
-      savedImages.push(url);
-    } else if (imgItem) {
-      savedImages.push(imgItem);
+  var createdFileIds = [];
+  try {
+    rawImages.forEach(function (imgItem, idx) {
+      if (typeof imgItem === 'string' && imgItem.indexOf('data:image/') === 0 && folder) {
+        var imgSaved = saveDataUrlToDrive_(folder, imgItem, id + '_img' + (idx + 1) + '.jpg', {
+          allowedMimes: ALLOWED_OPR_IMAGE_MIMES,
+          maxBytes: MAX_OPR_IMAGE_BYTES
+        });
+        savedImages.push(imgSaved.url);
+        if (imgSaved.id) createdFileIds.push(imgSaved.id);
+      } else if (imgItem) {
+        savedImages.push(imgItem);
+      }
+    });
+
+    var pdfUrl = data.pdfUrl || '';
+    if (data.pdfBase64 && folder) {
+      var cleanName = ('Laporan_' + (data.namaProgram || id)).replace(/[^\w\s-]/g, '').slice(0, 60) + '.pdf';
+      var pdfSaved = saveDataUrlToDrive_(folder, data.pdfBase64, cleanName, {
+        allowedMimes: { 'application/pdf': true },
+        maxBytes: MAX_OPR_PDF_BYTES
+      });
+      pdfUrl = pdfSaved.url;
+      if (pdfSaved.id) createdFileIds.push(pdfSaved.id);
     }
-  });
 
-  var pdfUrl = data.pdfUrl || '';
-  if (data.pdfBase64 && folder) {
-    var cleanName = ('Laporan_' + (data.namaProgram || id)).replace(/[^\w\s-]/g, '').slice(0, 60) + '.pdf';
-    pdfUrl = saveDataUrlToDrive_(folder, data.pdfBase64, cleanName);
+    return {
+      id: id,
+      savedImages: savedImages,
+      pdfUrl: pdfUrl,
+      createdFileIds: createdFileIds
+    };
+  } catch (uploadErr) {
+    trashDriveFilesQuietly_(createdFileIds);
+    throw uploadErr;
   }
-
-  return {
-    id: id,
-    savedImages: savedImages,
-    pdfUrl: pdfUrl
-  };
 }
 
 function handleSaveLaporanAktiviti_(data, prepared) {
@@ -1005,6 +960,7 @@ function handleSaveLaporanAktiviti_(data, prepared) {
   if (!isEdit) {
     var existing = findActiveRowById_(sheet, 'Laporan_Aktiviti', 'ID', id);
     if (existing) {
+      trashDriveFilesQuietly_(prepared && prepared.createdFileIds);
       var exImgs = [];
       try { exImgs = JSON.parse(existing.Gambar_JSON || '[]'); } catch (e) {}
       return {
@@ -1021,21 +977,29 @@ function handleSaveLaporanAktiviti_(data, prepared) {
 
   // Jatuh balik jika fungsi dipanggil terus tanpa prepareLaporanAktivitiUploads_
   if (!prepared) {
-    var rawImages = data.gambarList || [];
+    var rawImages = Array.isArray(data.gambarList) ? data.gambarList.filter(Boolean).slice(0, MAX_OPR_IMAGES) : [];
     var folder = null;
     if (rawImages.length > 0 || data.pdfBase64) {
       folder = getOrCreateArchiveFolder_(ss, 'Laporan_Aktiviti');
     }
     rawImages.forEach(function (imgItem, idx) {
       if (typeof imgItem === 'string' && imgItem.indexOf('data:image/') === 0) {
-        savedImages.push(saveDataUrlToDrive_(folder, imgItem, id + '_img' + (idx + 1) + '.jpg'));
+        savedImages.push(
+          saveDataUrlToDrive_(folder, imgItem, id + '_img' + (idx + 1) + '.jpg', {
+            allowedMimes: ALLOWED_OPR_IMAGE_MIMES,
+            maxBytes: MAX_OPR_IMAGE_BYTES
+          }).url
+        );
       } else if (imgItem) {
         savedImages.push(imgItem);
       }
     });
     if (data.pdfBase64 && folder) {
       var cleanName = ('Laporan_' + (data.namaProgram || id)).replace(/[^\w\s-]/g, '').slice(0, 60) + '.pdf';
-      pdfUrl = saveDataUrlToDrive_(folder, data.pdfBase64, cleanName);
+      pdfUrl = saveDataUrlToDrive_(folder, data.pdfBase64, cleanName, {
+        allowedMimes: { 'application/pdf': true },
+        maxBytes: MAX_OPR_PDF_BYTES
+      }).url;
     }
   }
 
@@ -1381,10 +1345,23 @@ function handleSaveTetapan_(kvMap) {
   var sheet = ss.getSheetByName('Tetapan');
   var cleanMap = {};
   Object.keys(kvMap || {}).forEach(function (key) {
-    // Kunci sensitif hanya boleh diubah melalui tindakan khas changeAdminPasscode
-    if (SENSITIVE_TETAPAN_KEYS[key]) return;
+    // Hanya terima kunci tetapan yang sah & sekat kunci sensitif (ubah melalui tindakan khas sahaja)
+    if (SENSITIVE_TETAPAN_KEYS[key] || !ALLOWED_TETAPAN_KEYS[key]) return;
     cleanMap[key] = kvMap[key];
   });
+
+  if (cleanMap.gb_signature_dataurl !== undefined) {
+    var sigVal = String(cleanMap.gb_signature_dataurl || '').trim();
+    if (sigVal !== '') {
+      if (sigVal.indexOf('data:image/png;base64,') !== 0) {
+        throw new Error('Format tandatangan digital tidak sah (hanya PNG lutsinar dibenarkan).');
+      }
+      if (sigVal.length > 49500) {
+        throw new Error('Saiz tandatangan digital melebihi had maksimum sel Google Sheets (49,500 aksara).');
+      }
+    }
+    cleanMap.gb_signature_dataurl = sigVal;
+  }
 
   if (cleanMap.kehadiran_sheet_url !== undefined) {
     var extractedId = extractSpreadsheetId_(cleanMap.kehadiran_sheet_url);
@@ -1460,66 +1437,6 @@ function handleChangePortalPasscode_(newPasscode) {
   maskLegacyTetapanPasscode_(ss, 'portal_passcode');
   clearAuthFailures_('portal');
   return { updated: true };
-}
-
-/**
- * PADAM SESI KEHADIRAN + KOSONGKAN KOLUM P{n} DALAM MATRIKS KEHADIRAN_MURID
- */
-function handleDeleteAttendance_(sesiId) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sesiSheet = ss.getSheetByName('Kehadiran_Sesi');
-  var muridSheet = ss.getSheetByName('Kehadiran_Murid');
-  var sesiHeaders = SCHEMA.Kehadiran_Sesi;
-  var sesiRows = sesiSheet.getDataRange().getValues();
-  var idIdx = sesiHeaders.indexOf('Sesi_ID');
-  var unitIdx = sesiHeaders.indexOf('Unit');
-  var pIdx = sesiHeaders.indexOf('Perjumpaan');
-  var stIdx = sesiHeaders.indexOf('Status');
-  var updIdx = sesiHeaders.indexOf('Kemaskini');
-
-  var targetUnit = '';
-  var targetP = 0;
-
-  for (var i = 1; i < sesiRows.length; i++) {
-    if (String(sesiRows[i][idIdx]) === String(sesiId)) {
-      targetUnit = String(sesiRows[i][unitIdx] || '');
-      targetP = Number(sesiRows[i][pIdx] || 0);
-      sesiSheet.getRange(i + 1, stIdx + 1).setValue('DELETED');
-      sesiSheet.getRange(i + 1, updIdx + 1).setValue(new Date().toISOString());
-      break;
-    }
-  }
-
-  if (targetUnit && targetP >= 1 && targetP <= 15 && muridSheet.getLastRow() > 1) {
-    var minPerjumpaan = getMinPerjumpaan_(ss);
-    var mHeaders = SCHEMA.Kehadiran_Murid;
-    var colIdx = mHeaders.indexOf('P' + targetP);
-    var mValues = muridSheet.getDataRange().getValues();
-    var changed = false;
-    for (var r = 1; r < mValues.length; r++) {
-      if (String(mValues[r][5]) === targetUnit) {
-        mValues[r][colIdx] = '';
-        var jHadir = 0;
-        var jSesi = 0;
-        for (var p = 6; p <= 20; p++) {
-          var v = String(mValues[r][p] || '').trim().toUpperCase();
-          if (v) {
-            jSesi++;
-            if (v === 'H' || v === 'W') jHadir++;
-          }
-        }
-        mValues[r][21] = jHadir;
-        mValues[r][22] = jSesi;
-        mValues[r][23] = calcKehadiranPeratus_(jHadir, minPerjumpaan);
-        changed = true;
-      }
-    }
-    if (changed) {
-      muridSheet.getRange(2, 1, mValues.length - 1, mHeaders.length).setValues(mValues.slice(1));
-    }
-  }
-
-  return { deleted: true, id: sesiId };
 }
 
 /**
@@ -1691,12 +1608,90 @@ function getOrCreateArchiveFolderFast_(ss, subFolderName) {
   }
 }
 
-function saveDataUrlToDrive_(folder, dataUrl, fileName) {
-  var parts = dataUrl.split(',');
-  var meta = parts[0] || '';
-  var mimeMatch = meta.match(/data:([^;]+);.*base64/);
-  var mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
-  var bytes = Utilities.base64Decode(parts[1]);
+function trashDriveFilesQuietly_(fileIds) {
+  if (!Array.isArray(fileIds) || fileIds.length === 0) return 0;
+  var trashed = 0;
+  for (var i = 0; i < fileIds.length; i++) {
+    var fid = String(fileIds[i] || '').trim();
+    if (!fid) continue;
+    try {
+      var f = DriveApp.getFileById(fid);
+      if (f && !f.isTrashed()) {
+        f.setTrashed(true);
+        trashed++;
+      }
+    } catch (e) {}
+  }
+  return trashed;
+}
+
+/**
+ * Utiliti Admin (boleh dijalankan manual dari editor Apps Script atau melalui tindakan POST Admin
+ * `cleanupDeletedOprFiles`): memindahkan fail gambar & PDF di Drive bagi rekod Laporan_Aktiviti
+ * berstatus `DELETED` ke Trash (hanya jika tidak dirujuk oleh mana-mana rekod ACTIVE).
+ */
+function cleanupDeletedOprDriveFiles() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Laporan_Aktiviti');
+  if (!sheet || sheet.getLastRow() <= 1) return { trashedFiles: 0, scannedDeletedRows: 0 };
+
+  var rows = readObjects_(sheet);
+  var activeFileIds = {};
+  var candidateIds = {};
+  var deletedRowCount = 0;
+
+  rows.forEach(function (rec) {
+    var ids = [];
+    if (rec.PDF_URL) {
+      var pdfId = extractDriveFileId_(rec.PDF_URL);
+      if (pdfId) ids.push(pdfId);
+    }
+    if (rec.Gambar_JSON) {
+      try {
+        var arr = JSON.parse(rec.Gambar_JSON);
+        if (Array.isArray(arr)) {
+          arr.forEach(function (u) {
+            var gid = extractDriveFileId_(u);
+            if (gid) ids.push(gid);
+          });
+        }
+      } catch (e) {}
+    }
+
+    if (isActive_(rec)) {
+      ids.forEach(function (fid) { activeFileIds[fid] = true; });
+    } else {
+      deletedRowCount++;
+      ids.forEach(function (fid) { candidateIds[fid] = true; });
+    }
+  });
+
+  var toTrash = Object.keys(candidateIds).filter(function (fid) { return !activeFileIds[fid]; });
+  var trashedCount = trashDriveFilesQuietly_(toTrash);
+  return { trashedFiles: trashedCount, scannedDeletedRows: deletedRowCount };
+}
+
+function saveDataUrlToDrive_(folder, dataUrl, fileName, opts) {
+  var raw = String(dataUrl || '');
+  var commaIdx = raw.indexOf(',');
+  if (commaIdx <= 0) {
+    throw new Error('Format fail data URL tidak sah.');
+  }
+  var meta = raw.slice(0, commaIdx);
+  var b64 = raw.slice(commaIdx + 1);
+  var mimeMatch = meta.match(/^data:([^;]+);.*base64$/i);
+  if (!mimeMatch) {
+    throw new Error('Format pengekodan base64 fail tidak sah.');
+  }
+  var mimeType = String(mimeMatch[1] || '').toLowerCase().trim();
+  if (opts && opts.allowedMimes && !opts.allowedMimes[mimeType]) {
+    throw new Error('Jenis fail tidak dibenarkan (' + mimeType + ').');
+  }
+
+  var bytes = Utilities.base64Decode(b64);
+  if (opts && opts.maxBytes && bytes.length > opts.maxBytes) {
+    throw new Error('Saiz fail melebihi had maksimum yang dibenarkan.');
+  }
   var blob = Utilities.newBlob(bytes, mimeType, fileName);
   var file = folder.createFile(blob);
 
@@ -1719,7 +1714,7 @@ function saveDataUrlToDrive_(folder, dataUrl, fileName) {
       }
     }
   }
-  return file.getUrl();
+  return { id: file.getId(), url: file.getUrl() };
 }
 
 function extractDriveFileId_(urlOrId) {

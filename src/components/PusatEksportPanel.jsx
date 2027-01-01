@@ -13,7 +13,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS, UNITS_TAHUN3 } from '../data/sksjData';
+import { CATEGORIES, SCHOOL_INFO, TAHUN3_MAX_STUDENTS, UNITS, UNITS_TAHUN3, isStudentInUnit } from '../data/sksjData';
 import { fetchTahun3UnitAttendance, fetchUnitAttendance } from '../services/api';
 import { prepareIframeDownloadPopup } from '../utils/downloadHelper';
 import {
@@ -51,6 +51,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
   const [busyKey, setBusyKey] = useState('');
   const [fullYearProgress, setFullYearProgress] = useState(0);
   const [unitCatFilter, setUnitCatFilter] = useState('Semua');
+  const busyRef = useRef(false);
   const fullYearCacheRef = useRef(null);
   const fullYearT3CacheRef = useRef(null);
   const mountedRef = useRef(true);
@@ -95,12 +96,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     const map = {};
     UNITS_TAHUN3.forEach((u) => {
       const members = t3Students
-        .filter(
-          (m) =>
-            m.Unit_Beruniform === u.nama ||
-            m.Kelab_Persatuan === u.nama ||
-            m.Sukan_Permainan === u.nama
-        )
+        .filter((m) => isStudentInUnit(m, u.nama))
         .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
       const sessions = t3KehadiranSesi.filter((s) => s.Unit === u.nama);
       const rphs = t3Rphs
@@ -120,19 +116,19 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     const rphUnits = new Set(allRphs.map((r) => r.Unit).filter(Boolean)).size;
     const swotUnits = new Set(swotList.map((r) => r.Unit).filter(Boolean)).size;
     const attUnits = new Set(kehadiranSesi.map((s) => s.Unit).filter(Boolean)).size;
-    return { rphUnits, swotUnits, attUnits };
-  }, [allRphs, swotList, kehadiranSesi]);
+    const activeSesiStr = String(sesi || '').trim();
+    const matchedAjk = ajkList.filter(
+      (r) => !String(r.Sesi || '').trim() || String(r.Sesi).trim() === activeSesiStr
+    );
+    const ajkUnits = new Set((matchedAjk.length > 0 ? matchedAjk : ajkList).map((r) => r.Unit).filter(Boolean)).size;
+    return { rphUnits, swotUnits, attUnits, ajkUnits };
+  }, [allRphs, swotList, kehadiranSesi, ajkList, sesi]);
 
   const unitDataMap = useMemo(() => {
     const map = {};
     UNITS.forEach((u) => {
       const members = students
-        .filter(
-          (m) =>
-            m.Unit_Beruniform === u.nama ||
-            m.Kelab_Persatuan === u.nama ||
-            m.Sukan_Permainan === u.nama
-        )
+        .filter((m) => isStudentInUnit(m, u.nama))
         .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
       const sessions = kehadiranSesi.filter((s) => s.Unit === u.nama);
       const rphs = allRphs
@@ -154,7 +150,8 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
   }, [unitCatFilter]);
 
   const runExport = async (key, fn, successMsg) => {
-    if (busyKey) return;
+    if (busyRef.current || busyKey) return;
+    busyRef.current = true;
     setBusyKey(key);
     try {
       await fn();
@@ -162,43 +159,52 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     } catch (err) {
       showToast(err?.message || 'Gagal menjana fail eksport.', 'error');
     } finally {
+      busyRef.current = false;
       setBusyKey('');
     }
   };
 
-  const collectFullYearAttendanceData = async () => {
-    const cached = fullYearCacheRef.current;
+  const buildFallbackMatrix = (members, u, keyPrefix = '') =>
+    (members || []).map((m) => ({
+      Key_ID: `${m.ID_Murid}__${keyPrefix}${u.nama}`,
+      ID_Murid: m.ID_Murid,
+      Nama: m.Nama,
+      Kelas: m.Kelas,
+      Kategori: u.kategori,
+      Unit: u.nama,
+      Jumlah_Hadir: 0,
+      Jumlah_Sesi: 0,
+    }));
+
+  const collectFullYearAttendanceData = async (isT3 = false) => {
+    const cacheRef = isT3 ? fullYearT3CacheRef : fullYearCacheRef;
+    const cached = cacheRef.current;
     if (cached && Date.now() - cached.ts < 30000) return cached.data;
+
+    const targetUnits = isT3 ? UNITS_TAHUN3 : UNITS;
+    const fetcher = isT3 ? fetchTahun3UnitAttendance : fetchUnitAttendance;
+    const sourceDb = isT3 ? t3Db : db;
+    const dataMap = isT3 ? t3UnitDataMap : unitDataMap;
+    const keyPrefix = isT3 ? 'T3_' : '';
 
     const allSessions = [];
     const allMatrixRows = [];
     let completed = 0;
     setFullYearProgress(0);
 
-    // Kumpul matriks 16 unit secara berkelompok (4 selari) agar pantas & selamat bagi had GAS
-    const queue = [...UNITS];
+    // Kumpul matriks unit secara berkelompok (4 selari) agar pantas & selamat bagi had GAS
+    const queue = [...targetUnits];
     const worker = async () => {
       while (queue.length > 0 && mountedRef.current) {
         const u = queue.shift();
         if (!u) return;
-        const data = await fetchUnitAttendance(u.nama, false, db);
+        const data = await fetcher(u.nama, false, sourceDb);
         if (!mountedRef.current) return;
         if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
         if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
           allMatrixRows.push(...data.matrix);
         } else {
-          (unitDataMap[u.nama]?.members || []).forEach((m) => {
-            allMatrixRows.push({
-              Key_ID: `${m.ID_Murid}__${u.nama}`,
-              ID_Murid: m.ID_Murid,
-              Nama: m.Nama,
-              Kelas: m.Kelas,
-              Kategori: u.kategori,
-              Unit: u.nama,
-              Jumlah_Hadir: 0,
-              Jumlah_Sesi: 0,
-            });
-          });
+          allMatrixRows.push(...buildFallbackMatrix(dataMap[u.nama]?.members, u, keyPrefix));
         }
         completed++;
         if (mountedRef.current) setFullYearProgress(completed);
@@ -206,21 +212,22 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
     };
 
     await Promise.all(Array.from({ length: 4 }, () => worker()));
-    if (!mountedRef.current || completed < UNITS.length) {
+    if (!mountedRef.current || completed < targetUnits.length) {
       return null;
     }
     const result = { allSessions, allMatrixRows };
-    fullYearCacheRef.current = { ts: Date.now(), data: result };
+    cacheRef.current = { ts: Date.now(), data: result };
     return result;
   };
 
-  const handleFullYearAttendanceExport = async (type) => {
-    if (busyKey) return;
-    const key = `att-full-${type}`;
+  const handleFullYearAttendanceExport = async (type, isT3 = false) => {
+    if (busyRef.current || busyKey) return;
+    busyRef.current = true;
+    const key = `${isT3 ? 't3-' : ''}att-full-${type}`;
     const popup = prepareIframeDownloadPopup();
     setBusyKey(key);
     try {
-      const collected = await collectFullYearAttendanceData();
+      const collected = await collectFullYearAttendanceData(isT3);
       if (!collected || !mountedRef.current) {
         try {
           popup?.close();
@@ -228,12 +235,20 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
         return;
       }
       const { allSessions, allMatrixRows } = collected;
+      const targetUnits = isT3 ? UNITS_TAHUN3 : UNITS;
       if (type === 'pdf') {
-        await exportAttendanceFullYearPdf(UNITS, allSessions, allMatrixRows, db.tetapan, popup);
+        await exportAttendanceFullYearPdf(
+          targetUnits,
+          allSessions,
+          allMatrixRows,
+          tetapan,
+          popup,
+          isT3 ? T3_PDF_OPTIONS : {}
+        );
       } else {
         await exportAttendanceFullYearExcel(
-          `Kehadiran_Penuh_Koku_SKSJ_${sesi}`,
-          UNITS,
+          isT3 ? `Kehadiran_Penuh_Koku_T3_SKSJ_${sesi}` : `Kehadiran_Penuh_Koku_SKSJ_${sesi}`,
+          targetUnits,
           allMatrixRows,
           allSessions,
           minP,
@@ -241,181 +256,75 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
         );
       }
       showToast(
-        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh 16 Unit berjaya dijana.`,
+        isT3
+          ? `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh Tahun 3 (${UNITS_TAHUN3.length} Unit) berjaya dijana.`
+          : `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh 16 Unit berjaya dijana.`,
         'success'
       );
     } catch (err) {
       try {
         popup?.close();
       } catch {}
-      showToast(err?.message || 'Gagal menjana eksport penuh 16 unit.', 'error');
+      showToast(
+        err?.message || (isT3 ? 'Gagal menjana eksport penuh Tahun 3.' : 'Gagal menjana eksport penuh 16 unit.'),
+        'error'
+      );
     } finally {
+      busyRef.current = false;
       setBusyKey('');
       setFullYearProgress(0);
     }
   };
 
-  const handleUnitAttendanceExport = async (u, type) => {
-    if (busyKey) return;
-    const key = `unit-att-${u.id}-${type}`;
+  const handleUnitAttendanceExport = async (u, type, isT3 = false) => {
+    if (busyRef.current || busyKey) return;
+    busyRef.current = true;
+    const key = `${isT3 ? 't3-' : ''}unit-att-${u.id}-${type}`;
     const popup = prepareIframeDownloadPopup();
     setBusyKey(key);
     try {
-      const data = await fetchUnitAttendance(u.nama, false, db);
-      const sessions = Array.isArray(data?.sessions) ? data.sessions : unitDataMap[u.nama]?.sessions || [];
+      const fetcher = isT3 ? fetchTahun3UnitAttendance : fetchUnitAttendance;
+      const sourceDb = isT3 ? t3Db : db;
+      const dataMap = isT3 ? t3UnitDataMap : unitDataMap;
+      const data = await fetcher(u.nama, false, sourceDb);
+      const sessions = Array.isArray(data?.sessions) ? data.sessions : dataMap[u.nama]?.sessions || [];
       const matrix =
         Array.isArray(data?.matrix) && data.matrix.length > 0
           ? data.matrix
-          : (unitDataMap[u.nama]?.members || []).map((m) => ({
-              Key_ID: `${m.ID_Murid}__${u.nama}`,
-              ID_Murid: m.ID_Murid,
-              Nama: m.Nama,
-              Kelas: m.Kelas,
-              Kategori: u.kategori,
-              Unit: u.nama,
-              Jumlah_Hadir: 0,
-              Jumlah_Sesi: 0,
-            }));
+          : buildFallbackMatrix(dataMap[u.nama]?.members, u, isT3 ? 'T3_' : '');
       if (type === 'pdf') {
-        await exportAttendanceUnitPdf(u.nama, sessions, matrix, tetapan, popup);
+        await exportAttendanceUnitPdf(
+          u.nama,
+          sessions,
+          matrix,
+          tetapan,
+          popup,
+          isT3 ? T3_PDF_OPTIONS : {}
+        );
       } else {
-        await exportAttendanceExcel(`Kehadiran_${u.singkatan}_${sesi}`, matrix, u.nama, popup);
-      }
-      showToast(`${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${u.nama} berjaya dijana.`, 'success');
-    } catch (err) {
-      try {
-        popup?.close();
-      } catch {}
-      showToast(err?.message || 'Gagal menjana fail eksport.', 'error');
-    } finally {
-      setBusyKey('');
-    }
-  };
-
-  const collectFullYearTahun3AttendanceData = async () => {
-    const cached = fullYearT3CacheRef.current;
-    if (cached && Date.now() - cached.ts < 30000) return cached.data;
-
-    const allSessions = [];
-    const allMatrixRows = [];
-    let completed = 0;
-    setFullYearProgress(0);
-
-    const queue = [...UNITS_TAHUN3];
-    const worker = async () => {
-      while (queue.length > 0 && mountedRef.current) {
-        const u = queue.shift();
-        if (!u) return;
-        const data = await fetchTahun3UnitAttendance(u.nama, false, t3Db);
-        if (!mountedRef.current) return;
-        if (Array.isArray(data?.sessions)) allSessions.push(...data.sessions);
-        if (Array.isArray(data?.matrix) && data.matrix.length > 0) {
-          allMatrixRows.push(...data.matrix);
-        } else {
-          (t3UnitDataMap[u.nama]?.members || []).forEach((m) => {
-            allMatrixRows.push({
-              Key_ID: `${m.ID_Murid}__T3_${u.nama}`,
-              ID_Murid: m.ID_Murid,
-              Nama: m.Nama,
-              Kelas: m.Kelas,
-              Kategori: u.kategori,
-              Unit: u.nama,
-              Jumlah_Hadir: 0,
-              Jumlah_Sesi: 0,
-            });
-          });
-        }
-        completed++;
-        if (mountedRef.current) setFullYearProgress(completed);
-      }
-    };
-
-    await Promise.all(Array.from({ length: 4 }, () => worker()));
-    if (!mountedRef.current || completed < UNITS_TAHUN3.length) {
-      return null;
-    }
-    const result = { allSessions, allMatrixRows };
-    fullYearT3CacheRef.current = { ts: Date.now(), data: result };
-    return result;
-  };
-
-  const handleFullYearTahun3AttendanceExport = async (type) => {
-    if (busyKey) return;
-    const key = `t3-att-full-${type}`;
-    const popup = prepareIframeDownloadPopup();
-    setBusyKey(key);
-    try {
-      const collected = await collectFullYearTahun3AttendanceData();
-      if (!collected || !mountedRef.current) {
-        try {
-          popup?.close();
-        } catch {}
-        return;
-      }
-      const { allSessions, allMatrixRows } = collected;
-      if (type === 'pdf') {
-        await exportAttendanceFullYearPdf(UNITS_TAHUN3, allSessions, allMatrixRows, tetapan, popup, T3_PDF_OPTIONS);
-      } else {
-        await exportAttendanceFullYearExcel(
-          `Kehadiran_Penuh_Koku_T3_SKSJ_${sesi}`,
-          UNITS_TAHUN3,
-          allMatrixRows,
-          allSessions,
-          minP,
+        await exportAttendanceExcel(
+          isT3 ? `Kehadiran_T3_${u.singkatan}_${sesi}` : `Kehadiran_${u.singkatan}_${sesi}`,
+          matrix,
+          isT3 ? `T3 ${u.nama}` : u.nama,
           popup
         );
       }
       showToast(
-        `Eksport ${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Penuh Tahun 3 (${UNITS_TAHUN3.length} Unit) berjaya dijana.`,
+        isT3
+          ? `${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Tahun 3 (${u.nama}) berjaya dijana.`
+          : `${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran ${u.nama} berjaya dijana.`,
         'success'
       );
     } catch (err) {
       try {
         popup?.close();
       } catch {}
-      showToast(err?.message || 'Gagal menjana eksport penuh Tahun 3.', 'error');
-    } finally {
-      setBusyKey('');
-      setFullYearProgress(0);
-    }
-  };
-
-  const handleTahun3UnitAttendanceExport = async (u, type) => {
-    if (busyKey) return;
-    const key = `t3-unit-att-${u.id}-${type}`;
-    const popup = prepareIframeDownloadPopup();
-    setBusyKey(key);
-    try {
-      const data = await fetchTahun3UnitAttendance(u.nama, false, t3Db);
-      const sessions = Array.isArray(data?.sessions) ? data.sessions : t3UnitDataMap[u.nama]?.sessions || [];
-      const matrix =
-        Array.isArray(data?.matrix) && data.matrix.length > 0
-          ? data.matrix
-          : (t3UnitDataMap[u.nama]?.members || []).map((m) => ({
-              Key_ID: `${m.ID_Murid}__T3_${u.nama}`,
-              ID_Murid: m.ID_Murid,
-              Nama: m.Nama,
-              Kelas: m.Kelas,
-              Kategori: u.kategori,
-              Unit: u.nama,
-              Jumlah_Hadir: 0,
-              Jumlah_Sesi: 0,
-            }));
-      if (type === 'pdf') {
-        await exportAttendanceUnitPdf(u.nama, sessions, matrix, tetapan, popup, T3_PDF_OPTIONS);
-      } else {
-        await exportAttendanceExcel(`Kehadiran_T3_${u.singkatan}_${sesi}`, matrix, `T3 ${u.nama}`, popup);
-      }
       showToast(
-        `${type === 'pdf' ? 'PDF' : 'Excel'} Kehadiran Tahun 3 (${u.nama}) berjaya dijana.`,
-        'success'
+        err?.message || (isT3 ? 'Gagal menjana fail eksport Tahun 3.' : 'Gagal menjana fail eksport.'),
+        'error'
       );
-    } catch (err) {
-      try {
-        popup?.close();
-      } catch {}
-      showToast(err?.message || 'Gagal menjana fail eksport Tahun 3.', 'error');
     } finally {
+      busyRef.current = false;
       setBusyKey('');
     }
   };
@@ -501,7 +410,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleFullYearTahun3AttendanceExport('pdf')}
+                      onClick={() => handleFullYearAttendanceExport('pdf', true)}
                       className="k-btn-primary text-xs py-2 px-3"
                     >
                       {busyKey === 't3-att-full-pdf' ? (
@@ -518,7 +427,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleFullYearTahun3AttendanceExport('excel')}
+                      onClick={() => handleFullYearAttendanceExport('excel', true)}
                       className="k-btn-secondary text-xs py-2 px-3"
                     >
                       {busyKey === 't3-att-full-excel' ? (
@@ -737,7 +646,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleTahun3UnitAttendanceExport(u, 'pdf')}
+                          onClick={() => handleUnitAttendanceExport(u, 'pdf', true)}
                           className="k-btn-secondary text-xs py-1.5 px-2.5"
                         >
                           {busyKey === attPdfKey ? (
@@ -751,7 +660,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleTahun3UnitAttendanceExport(u, 'excel')}
+                          onClick={() => handleUnitAttendanceExport(u, 'excel', true)}
                           className="k-btn-secondary text-xs py-1.5 px-2.5"
                         >
                           {busyKey === attXlsKey ? (
@@ -1123,7 +1032,7 @@ export default function PusatEksportPanel({ db, t3Db, loadingT3, onReloadTahun3,
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-bold text-sm text-slate-950">AJK Murid &amp; Carta Organisasi</h3>
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
-                    {ajkList.length}/{UNITS.length} unit diisi
+                    {summaryCounts.ajkUnits}/{UNITS.length} unit diisi
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Users, X } from 'lucide-react';
-import { JAWATAN_AJK_TEMPLATE, SCHOOL_INFO } from '../data/sksjData';
+import { SCHOOL_INFO, buildAjkMapByKey, isAjkAppointed } from '../data/sksjData';
 
 const YEAR_TABS = [
   { id: 'semua', label: 'Semua Tahun' },
@@ -9,14 +9,8 @@ const YEAR_TABS = [
   { id: '4', label: 'Tahun 4' },
 ];
 
-function isAppointed(entry) {
-  if (!entry) return false;
-  const nama = String(entry.nama || '').trim();
-  return Boolean(nama && nama !== '-' && entry.idMurid !== '-');
-}
-
 function OrgNodeCard({ role, entry, variant = 'default' }) {
-  const filled = isAppointed(entry);
+  const filled = isAjkAppointed(entry);
   const styles = {
     chair: filled
       ? 'border-[#a91d26] bg-[#fdf2f3] shadow-xs'
@@ -92,7 +86,7 @@ function YearOrgTree({ tahun, byKey }) {
     ajk1,
     ajk2,
   ];
-  const activeCount = allNodes.filter(isAppointed).length;
+  const activeCount = allNodes.filter(isAjkAppointed).length;
 
   return (
     <section className="rounded-2xl border border-slate-200/90 bg-slate-50/55 overflow-hidden">
@@ -232,22 +226,8 @@ export default function CartaOrganisasiModal({ open, onClose, record, tetapan = 
       } catch {}
     }
 
-    const mapByKey = {};
-    const mapByJawatan = {};
-    list.forEach((item) => {
-      if (!item) return;
-      if (item.key) mapByKey[item.key] = item;
-      if (item.jawatan) mapByJawatan[String(item.jawatan).trim().toLowerCase()] = item;
-    });
-
-    const resolved = {};
-    let count = 0;
-    JAWATAN_AJK_TEMPLATE.forEach((tpl) => {
-      const match = mapByKey[tpl.key] || mapByJawatan[tpl.jawatan.toLowerCase()];
-      resolved[tpl.key] = match || { key: tpl.key, jawatan: tpl.jawatan, idMurid: '-', nama: '-', kelas: '-' };
-      if (isAppointed(resolved[tpl.key])) count++;
-    });
-
+    const resolved = buildAjkMapByKey(list);
+    const count = Object.values(resolved).filter(isAjkAppointed).length;
     return { byKey: resolved, appointedCount: count };
   }, [record]);
 

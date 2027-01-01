@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
-import { CATEGORIES, UNITS } from '../data/sksjData';
+import { CATEGORIES, UNITS, isStudentInUnit } from '../data/sksjData';
 import { exportStudentListPdf } from '../utils/pdfEngine';
 import { exportStudentsExcel } from '../utils/exportExcel';
 
@@ -40,11 +40,7 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
     return students
       .filter((s) => {
         if (viewMode === 'unit' && selectedUnit) {
-          const match =
-            s.Unit_Beruniform === selectedUnit ||
-            s.Kelab_Persatuan === selectedUnit ||
-            s.Sukan_Permainan === selectedUnit;
-          if (!match) return false;
+          if (!isStudentInUnit(s, selectedUnit)) return false;
         }
         if (viewMode === 'kelas') {
           if (selectedTahun !== 'Semua' && String(s.Tahun) !== selectedTahun) return false;
@@ -150,7 +146,10 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
                 <div className="relative w-full sm:w-64">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                   <input
+                    id="murid-search"
+                    name="muridSearch"
                     type="text"
+                    aria-label="Cari nama, kelas atau unit"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Cari nama, kelas atau unit..."
@@ -164,8 +163,10 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
             {viewMode === 'kelas' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 max-w-xl">
                 <div>
-                  <label className="k-label">Tahun</label>
+                  <label htmlFor="murid-filter-tahun" className="k-label">Tahun</label>
                   <select
+                    id="murid-filter-tahun"
+                    name="muridFilterTahun"
                     value={selectedTahun}
                     onChange={(e) => {
                       setSelectedTahun(e.target.value);
@@ -182,8 +183,10 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
                   </select>
                 </div>
                 <div>
-                  <label className="k-label">Kelas</label>
+                  <label htmlFor="murid-filter-kelas" className="k-label">Kelas</label>
                   <select
+                    id="murid-filter-kelas"
+                    name="muridFilterKelas"
                     value={selectedKelas}
                     onChange={(e) => setSelectedKelas(e.target.value)}
                     className="k-input py-1.5 text-xs"
@@ -203,8 +206,10 @@ export default function SenaraiMuridPage({ db, initialUnit, showToast }) {
 
             {viewMode === 'unit' && (
               <div className="pt-2 border-t border-slate-100 max-w-md">
-                <label className="k-label">Unit Kokurikulum</label>
+                <label htmlFor="murid-filter-unit" className="k-label">Unit Kokurikulum</label>
                 <select
+                  id="murid-filter-unit"
+                  name="muridFilterUnit"
                   value={selectedUnit}
                   onChange={(e) => setSelectedUnit(e.target.value)}
                   className="k-input py-1.5 text-xs font-semibold"

@@ -3,36 +3,25 @@ import {
   AlertCircle,
   CalendarDays,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Download,
   ExternalLink,
-  FileSpreadsheet,
-  Info,
-  Loader2,
-  RefreshCw,
-  Search,
   Settings,
   Table2,
-  UserCheck,
-  Users,
 } from 'lucide-react';
 import {
   CATEGORIES,
   UNITS,
   formatTarikhDMY,
   getUnitMeta,
+  isStudentInUnit,
 } from '../data/sksjData';
 import { fetchUnitAttendance } from '../services/api';
 import { exportAttendanceUnitPdf } from '../utils/pdfEngine';
 import { exportAttendanceExcel } from '../utils/exportExcel';
-import {
-  UNIT_SHORT_BUTTON_LABEL,
-  getCategoryVisual,
-  shortDateDDMM,
-} from '../utils/unitUiHelpers';
+import { UNIT_SHORT_BUTTON_LABEL } from '../utils/unitUiHelpers';
 import { ensureMinProgressDuration } from '../components/SaveProgressBanner';
 import KehadiranTopRefreshOverlay from '../components/KehadiranTopRefreshOverlay';
+import UnitAttendanceHeaderCard from '../components/shared/UnitAttendanceHeaderCard';
+import AttendanceRecordsSection from '../components/shared/AttendanceRecordsSection';
 
 const PAGE_SIZE = 50;
 
@@ -61,6 +50,7 @@ export default function KehadiranPage({
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [exportingType, setExportingType] = useState('');
   const fetchSeqRef = useRef(0);
+  const exportingRef = useRef(false);
   const prevSidebarRefreshSeqRef = useRef(sidebarRefreshSeq);
 
   useEffect(() => {
@@ -74,10 +64,7 @@ export default function KehadiranPage({
   const unitMeta = getUnitMeta(selectedUnit) || UNITS[0];
   const minP = Math.min(15, Math.max(1, Number(db.tetapan?.min_perjumpaan || 12)));
   const maxP = Math.min(15, Math.max(minP, Number(db.tetapan?.max_perjumpaan || 15)));
-  const catVisual = getCategoryVisual(unitMeta.kategori);
-  const CatIcon = catVisual.icon;
 
-  // Kiraan sesi setiap unit untuk penunjuk kecil pada 16 butang unit
   const unitSessionCounts = useMemo(() => {
     const map = {};
     (db.kehadiranSesi || []).forEach((s) => {
@@ -124,8 +111,6 @@ export default function KehadiranPage({
     },
     [db, maxP]
   );
-
-  const exportingRef = useRef(false);
 
   useEffect(() => {
     setPageIdx(1);
@@ -202,12 +187,7 @@ export default function KehadiranPage({
 
   const unitStudentsFallback = useMemo(() => {
     return (db.murid || [])
-      .filter(
-        (m) =>
-          m.Unit_Beruniform === selectedUnit ||
-          m.Kelab_Persatuan === selectedUnit ||
-          m.Sukan_Permainan === selectedUnit
-      )
+      .filter((m) => isStudentInUnit(m, selectedUnit))
       .sort((a, b) => `${a.Kelas || ''} ${a.Nama || ''}`.localeCompare(`${b.Kelas || ''} ${b.Nama || ''}`));
   }, [db.murid, selectedUnit]);
 
@@ -320,7 +300,7 @@ export default function KehadiranPage({
         sublabel={topLoadingSublabel}
       />
 
-      {/* Eyebrow & Clear 2-Tab Navigation Strip */}
+      {/* Eyebrow & 2-Tab Navigation Strip */}
       <div className="space-y-3">
         <div className="k-eyebrow">Pengurusan Mingguan</div>
 
@@ -330,20 +310,8 @@ export default function KehadiranPage({
           className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs max-w-lg"
         >
           {[
-            {
-              id: 'rekod',
-              label: 'Rekod Kehadiran',
-              mobileLabel: 'Rekod',
-              meta: `${sessions.length} sesi`,
-              icon: Table2,
-            },
-            {
-              id: 'takwim',
-              label: 'Takwim Perjumpaan',
-              mobileLabel: 'Takwim',
-              meta: `P1–P${maxP}`,
-              icon: CalendarDays,
-            },
+            { id: 'rekod', label: 'Rekod Kehadiran', mobileLabel: 'Rekod', meta: `${sessions.length} sesi`, icon: Table2 },
+            { id: 'takwim', label: 'Takwim Perjumpaan', mobileLabel: 'Takwim', meta: `P1–P${maxP}`, icon: CalendarDays },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeView === tab.id;
@@ -376,7 +344,6 @@ export default function KehadiranPage({
         </div>
       </div>
 
-      {/* Notice if external Attendance Google Sheet is not linked yet */}
       {!isExternalConnected && (
         <section className="rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
           <div className="flex items-start gap-2.5">
@@ -403,608 +370,55 @@ export default function KehadiranPage({
         </section>
       )}
 
-      {/* 16-Unit Quick Picker Card + Dropdown + Google Sheets CTA */}
-      <section className="k-card p-5 sm:p-6 space-y-4">
-        {/* Selected Unit Header, Dropdown & Action Buttons */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-            <span
-              className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${catVisual.tile}`}
-            >
-              <CatIcon className="w-5 h-5" />
-            </span>
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${catVisual.badge}`}>
-                  {unitMeta.kategori}
-                </span>
-              </div>
-              <select
-                aria-label="Pilih Unit Kokurikulum"
-                value={selectedUnit}
-                onChange={(e) => setSelectedUnit(e.target.value)}
-                className="k-input py-1.5 text-sm font-bold max-w-md"
-              >
-                {CATEGORIES.map((cat) => (
-                  <optgroup key={cat.id} label={cat.label}>
-                    {UNITS.filter((u) => u.kategori === cat.id).map((u) => (
-                      <option key={u.id} value={u.nama}>
-                        {u.nama}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </div>
-          </div>
+      <UnitAttendanceHeaderCard
+        units={UNITS}
+        selectedUnit={selectedUnit}
+        onSelectUnit={setSelectedUnit}
+        unitMeta={unitMeta}
+        unitSessionCounts={unitSessionCounts}
+        sheetDirectUrl={sheetDirectUrl}
+        onRefresh={handleManualRefresh}
+        isRefreshing={isRefreshingNow}
+        isBusyRefreshing={refreshingAll || loadingUnit || isAppRefreshing}
+        matrixCount={matrix.length}
+        sessionsCount={sessions.length}
+        minP={minP}
+        selectedP={selectedP}
+        activeSession={activeSession}
+        teachersCount={teachers.length}
+      />
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {sheetDirectUrl ? (
-              <a
-                href={sheetDirectUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="k-btn-primary min-h-[44px] text-xs py-2.5 px-4"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Isi / Edit di Google Sheets</span>
-                <ExternalLink className="w-3.5 h-3.5 opacity-85" />
-              </a>
-            ) : (
-              <button
-                type="button"
-                disabled
-                title="Pautan Google Sheets Kehadiran belum ditetapkan di Tetapan Admin"
-                className="k-btn-primary min-h-[44px] text-xs py-2.5 px-4"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Sheets Belum Dipaut</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleManualRefresh}
-              disabled={refreshingAll || loadingUnit || isAppRefreshing}
-              className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${
-                  refreshingAll || loadingUnit || isAppRefreshing ? 'animate-spin' : ''
-                }`}
-              />
-              <span>{isRefreshingNow ? 'Menyegar...' : 'Refresh'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 16 Unit Quick Buttons Grouped by Category */}
-        <div className="pt-4 border-t border-slate-100 space-y-2.5">
-          {CATEGORIES.map((cat) => {
-            const cStyle = getCategoryVisual(cat.id);
-            const catUnits = UNITS.filter((u) => u.kategori === cat.id);
-            return (
-              <div key={cat.id} className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5">
-                <div className="flex items-center gap-1.5 w-36 shrink-0">
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${cStyle.catDot}`} />
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    {cat.label}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 flex-1">
-                  {catUnits.map((u) => {
-                    const isSelected = selectedUnit === u.nama;
-                    const count = unitSessionCounts[u.nama] || 0;
-                    const shortLbl = UNIT_SHORT_BUTTON_LABEL[u.id] || u.singkatan;
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        title={u.nama}
-                        onClick={() => setSelectedUnit(u.nama)}
-                        className={`min-h-[44px] sm:min-h-[36px] px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-xl sm:rounded-lg border text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5 ${
-                          isSelected ? cStyle.activeBtn : cStyle.idleBtn
-                        }`}
-                      >
-                        <span>{shortLbl}</span>
-                        {count > 0 && (
-                          <span
-                            className={`text-[10px] font-bold tabular-nums px-1.5 py-0.2 rounded-full ${
-                              isSelected
-                                ? 'bg-white/25 text-white'
-                                : 'bg-emerald-50 text-emerald-700'
-                            }`}
-                          >
-                            {count}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* 4 Compact Unit KPI Tiles (Jumlah Sahaja — Tiada %) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-100">
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Ahli Unit
-            </div>
-            <div className="text-xl font-display font-extrabold text-slate-950 tabular-nums mt-1">
-              {matrix.length}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Sesi Dilaksana
-            </div>
-            <div className="text-xl font-display font-extrabold text-[#a91d26] tabular-nums mt-1">
-              {sessions.length}
-              <span className="text-xs font-semibold text-slate-400"> / {minP}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Hadir Sesi P{selectedP}
-            </div>
-            <div className="text-xl font-display font-extrabold text-emerald-700 tabular-nums mt-1">
-              {activeSession ? (
-                <>
-                  {activeSession.Hadir_Murid}
-                  <span className="text-xs font-semibold text-slate-400">
-                    {' '}
-                    / {activeSession.Jumlah_Murid}
-                  </span>
-                </>
-              ) : (
-                '—'
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Guru Penasihat
-            </div>
-            <div className="text-xl font-display font-extrabold text-slate-950 tabular-nums mt-1">
-              {teachers.length > 0 ? teachers.length : '—'}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ==================== VIEW 1: REKOD KEHADIRAN (VIEW-ONLY) ==================== */}
       {activeView === 'rekod' && (
-        <>
-          {unitError && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-[#a91d26] shrink-0" />
-              <span>{unitError}</span>
-            </div>
-          )}
-
-          {/* Session Selector Strip (P1 - P15) */}
-          <section className="k-card p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-bold text-[15px] text-slate-950">
-                  Ringkasan Perjumpaan (P1–P{maxP})
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Pilih nombor perjumpaan untuk menyemak jumlah kehadiran murid &amp; guru penasihat.
-                </p>
-              </div>
-              {loadingUnit && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#a91d26]" />
-                  <span>Memuatkan rekod unit...</span>
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-5 sm:grid-cols-8 xl:grid-cols-15 gap-1.5">
-              {Array.from({ length: maxP }, (_, idx) => {
-                const p = idx + 1;
-                const rec = sessionMap[p];
-                const tkDate = activeUnitDetail?.dates?.[idx] || unitTakwimRows[p]?.tarikh || rec?.Tarikh || '';
-                const isSelected = selectedP === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setSelectedP(p)}
-                    className={`relative rounded-xl border px-1.5 py-2 text-center transition cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#a91d26] border-[#a91d26] text-white shadow-xs'
-                        : rec
-                          ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950 hover:border-emerald-400'
-                          : 'bg-white border-slate-200 text-slate-500 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="text-xs font-bold tabular-nums">P{p}</div>
-                    <div
-                      className={`text-[10px] tabular-nums mt-0.5 truncate ${
-                        isSelected ? 'text-rose-100' : rec ? 'text-emerald-700' : 'text-slate-400'
-                      }`}
-                    >
-                      {shortDateDDMM(tkDate) || (rec ? `${rec.Hadir_Murid}/${rec.Jumlah_Murid}` : '—')}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Session Detail Strip (Jumlah Kehadiran Sahaja) */}
-            {activeSession ? (
-              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-xs font-bold tabular-nums">
-                      Perjumpaan {activeSession.Perjumpaan}
-                    </span>
-                    <span className="text-xs font-semibold text-slate-800">
-                      {activeSession.Tarikh || activeTakwim?.tarikh
-                        ? `${formatTarikhDMY(activeSession.Tarikh || activeTakwim?.tarikh)}${
-                            activeSession.Hari || activeTakwim?.hari
-                              ? ` (${activeSession.Hari || activeTakwim?.hari})`
-                              : ''
-                          }`
-                        : 'Tarikh belum diisi dalam Takwim'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                    <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 font-bold text-emerald-800">
-                      Murid Hadir: {activeSession.Hadir_Murid}/{activeSession.Jumlah_Murid}
-                    </span>
-                    {activeSession.Jumlah_Guru && (
-                      <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                        Guru Hadir: {activeSession.Jumlah_Guru}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {(activeTakwim?.catatan || activeSession.Guru_Hadir) && (
-                  <div className="space-y-1 text-xs text-slate-600 pt-2 border-t border-emerald-200/60">
-                    {activeTakwim?.catatan && (
-                      <div>
-                        <span className="font-semibold text-slate-700">Takwim:</span> {activeTakwim.catatan}
-                      </div>
-                    )}
-                    {activeSession.Guru_Hadir && (
-                      <div>
-                        <span className="font-semibold text-slate-700">Guru Hadir:</span> {activeSession.Guru_Hadir}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-                <div>
-                  <span className="font-bold text-slate-800">Perjumpaan P{selectedP} belum direkodkan</span>
-                  {activeTakwim?.tarikh && (
-                    <span> · Tarikh Takwim: {formatTarikhDMY(activeTakwim.tarikh)}</span>
-                  )}
-                  {activeTakwim?.catatan && <span> · {activeTakwim.catatan}</span>}
-                </div>
-                {sheetDirectUrl && (
-                  <a
-                    href={sheetDirectUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="k-btn-secondary text-xs py-1.5 px-3 shrink-0"
-                  >
-                    <span>Tanda Kehadiran P{selectedP} di Sheets</span>
-                    <ExternalLink className="w-3 h-3 text-[#a91d26]" />
-                  </a>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Student Attendance View-Only Table (Tiada Kolum % PAJSK — Jumlah Hadir Sahaja) */}
-          <section className="k-card overflow-hidden">
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-bold text-[15px] text-slate-950">Senarai Kehadiran Murid</h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#fdf2f3] text-[#a91d26] text-xs font-bold tabular-nums">
-                  {filteredMatrix.length}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
-                  {[
-                    { id: 'sesi', label: `Sesi P${selectedP}` },
-                    { id: 'matriks', label: `Matriks P1–P${maxP}` },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setTableMode(m.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        tableMode === m.id
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:text-slate-950'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative w-full sm:w-56">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Cari nama atau kelas..."
-                    className="k-input pl-8 py-1.5 text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="px-5 sm:px-6 py-2.5 bg-sky-50/75 border-b border-sky-100 flex items-start gap-2 text-xs text-sky-900">
-              <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-              <p className="leading-relaxed">
-                <strong className="font-semibold">Makluman:</strong> Sekiranya terdapat murid baharu masuk atau nama murid tiada dalam senarai, sila rujuk <strong>Setiausaha Kokurikulum</strong>.
-              </p>
-            </div>
-
-            {filteredMatrix.length === 0 ? (
-              <div className="p-10 text-center text-slate-500 space-y-1.5">
-                <Users className="w-6 h-6 mx-auto text-slate-400" />
-                <p className="text-sm font-medium text-slate-700">
-                  Tiada rekod murid ditemui untuk tapisan ini.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs sm:text-[13px]">
-                  <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-500 text-[11px] uppercase tracking-[0.06em]">
-                    <tr>
-                      <th className="py-3 px-3 sm:px-4 text-left w-10 font-semibold">Bil</th>
-                      <th
-                        className={`py-3 px-2 sm:px-3 text-left font-semibold ${
-                          tableMode === 'matriks'
-                            ? 'sticky left-0 z-10 bg-slate-50 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] min-w-[140px]'
-                            : ''
-                        }`}
-                      >
-                        Nama Murid
-                      </th>
-                      <th className="hidden sm:table-cell py-3 px-2.5 text-left font-semibold">Kelas</th>
-                      {tableMode === 'sesi' ? (
-                        <th className="py-3 px-3 text-center font-semibold whitespace-nowrap">
-                          Status P{selectedP}
-                        </th>
-                      ) : (
-                        Array.from({ length: maxP }, (_, idx) => (
-                          <th
-                            key={idx}
-                            className={`py-3 px-1.5 text-center font-semibold tabular-nums ${
-                              selectedP === idx + 1 ? 'bg-[#fdf2f3] text-[#a91d26]' : ''
-                            }`}
-                          >
-                            P{idx + 1}
-                          </th>
-                        ))
-                      )}
-                      <th className="py-3 px-3 sm:px-4 text-right font-semibold whitespace-nowrap">
-                        Jumlah Hadir
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {pagedMatrix.map((row, idx) => {
-                      const rowNum = (safePage - 1) * PAGE_SIZE + idx + 1;
-                      const st = String(row[`P${selectedP}`] || '').toUpperCase();
-                      return (
-                        <tr key={row.Key_ID || row.ID_Murid || rowNum} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-3 sm:px-4 text-slate-400 tabular-nums">{rowNum}</td>
-                          <td
-                            className={`py-2.5 px-2 sm:px-3 font-medium text-slate-900 ${
-                              tableMode === 'matriks'
-                                ? 'sticky left-0 z-10 bg-white shadow-[2px_0_4px_-2px_rgba(15,23,42,0.10)] min-w-[140px]'
-                                : ''
-                            }`}
-                          >
-                            <div>{row.Nama}</div>
-                            <div className="text-[11px] font-normal text-slate-400 sm:hidden">{row.Kelas}</div>
-                          </td>
-                          <td className="hidden sm:table-cell py-2.5 px-2.5 text-slate-600 whitespace-nowrap">
-                            {row.Kelas}
-                          </td>
-
-                          {tableMode === 'sesi' ? (
-                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                              {st === 'H' || st === 'W' ? (
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-[11px]">
-                                  {st === 'W' ? 'Wakil' : 'Hadir'}
-                                </span>
-                              ) : st === 'TH' ? (
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-rose-50 text-[#a91d26] font-bold text-[11px]">
-                                  TH
-                                </span>
-                              ) : (
-                                <span className="text-slate-300">—</span>
-                              )}
-                            </td>
-                          ) : (
-                            Array.from({ length: maxP }, (_, pIdx) => {
-                              const pv = String(row[`P${pIdx + 1}`] || '').toUpperCase();
-                              return (
-                                <td
-                                  key={pIdx}
-                                  className={`py-2.5 px-1.5 text-center font-bold text-[11px] tabular-nums ${
-                                    selectedP === pIdx + 1 ? 'bg-[#fdf2f3]/50' : ''
-                                  } ${
-                                    pv === 'H' || pv === 'W'
-                                      ? 'text-emerald-700'
-                                      : pv === 'TH'
-                                        ? 'text-[#a91d26]'
-                                        : 'text-slate-300'
-                                  }`}
-                                >
-                                  {pv || '·'}
-                                </td>
-                              );
-                            })
-                          )}
-
-                          <td className="py-2.5 px-3 sm:px-4 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
-                            {row.Jumlah_Hadir || 0}
-                            <span className="text-slate-400 font-normal">/{row.Jumlah_Sesi || 0}</span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* Pagination Footer */}
-            {totalPages > 1 && (
-              <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                <span className="tabular-nums">
-                  Memaparkan {(safePage - 1) * PAGE_SIZE + 1}–
-                  {Math.min(safePage * PAGE_SIZE, filteredMatrix.length)} daripada {filteredMatrix.length} murid
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={safePage <= 1}
-                    onClick={() => setPageIdx((p) => Math.max(1, p - 1))}
-                    className="k-btn-secondary py-1 px-2.5 text-xs"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    <span>Sebelum</span>
-                  </button>
-                  <span className="px-2 font-semibold tabular-nums">
-                    {safePage} / {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safePage >= totalPages}
-                    onClick={() => setPageIdx((p) => Math.min(totalPages, p + 1))}
-                    className="k-btn-secondary py-1 px-2.5 text-xs"
-                  >
-                    <span>Seterusnya</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Advisor Teachers Attendance View-Only Card */}
-          {teachers.length > 0 && (
-            <section className="k-card overflow-hidden">
-              <div className="px-5 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-[#a91d26]" />
-                  <h3 className="font-bold text-sm text-slate-950">
-                    Kehadiran Guru Penasihat ({teachers.length})
-                  </h3>
-                </div>
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                  Sesi P{selectedP}
-                </span>
-              </div>
-              <div className="divide-y divide-slate-100">
-                {teachers.map((t, idx) => {
-                  const present = Boolean(t.flags?.[selectedP - 1]);
-                  return (
-                    <div
-                      key={`${t.nama}-${idx}`}
-                      className="px-5 sm:px-6 py-3 flex items-center justify-between gap-3 text-xs sm:text-[13px]"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-semibold text-slate-900">{t.nama}</span>
-                        {t.peranan && (
-                          <span className="ml-2 text-[11px] text-slate-500">({t.peranan})</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                            present
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : activeSession
-                                ? 'bg-rose-50 text-[#a91d26]'
-                                : 'bg-slate-100 text-slate-500'
-                          }`}
-                        >
-                          {present ? 'Hadir' : activeSession ? 'TH' : '—'}
-                        </span>
-                        <span className="text-slate-500 font-semibold w-14 text-right">
-                          {t.jumlahHadir || 0} sesi
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Unit Export Bar (Bottom) */}
-          <section className="k-card px-5 sm:px-6 py-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Eksport Rekod Rasmi Unit
-                </div>
-                <div className="text-sm font-semibold text-slate-800 leading-snug mt-0.5">
-                  {selectedUnit} · {sessions.length} sesi direkod
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={!canExportUnit || Boolean(exportingType)}
-                  title={unitError ? 'Muat semula data kehadiran sebelum mengeksport.' : undefined}
-                  onClick={() => handleUnitExport('pdf')}
-                  className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
-                >
-                  {exportingType === 'pdf' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#a91d26]" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5 text-[#a91d26]" />
-                  )}
-                  <span>{exportingType === 'pdf' ? 'Menjana PDF...' : 'PDF Unit'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!canExportUnit || Boolean(exportingType)}
-                  title={unitError ? 'Muat semula data kehadiran sebelum mengeksport.' : undefined}
-                  onClick={() => handleUnitExport('excel')}
-                  className="k-btn-secondary min-h-[44px] text-xs py-2.5 px-3.5"
-                >
-                  {exportingType === 'excel' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
-                  ) : (
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-                  )}
-                  <span>{exportingType === 'excel' ? 'Menjana Excel...' : 'Excel Unit'}</span>
-                </button>
-              </div>
-            </div>
-          </section>
-        </>
+        <AttendanceRecordsSection
+          isTahun3={false}
+          selectedUnit={selectedUnit}
+          unitError={unitError}
+          loadingUnit={loadingUnit}
+          maxP={maxP}
+          sessionMap={sessionMap}
+          activeUnitDetail={activeUnitDetail}
+          unitTakwimRows={unitTakwimRows}
+          selectedP={selectedP}
+          onSelectP={setSelectedP}
+          activeSession={activeSession}
+          activeTakwim={activeTakwim}
+          sheetDirectUrl={sheetDirectUrl}
+          tableMode={tableMode}
+          onTableModeChange={setTableMode}
+          query={query}
+          onQueryChange={setQuery}
+          filteredCount={filteredMatrix.length}
+          displayRows={pagedMatrix}
+          rowOffset={(safePage - 1) * PAGE_SIZE}
+          pagination={{ safePage, totalPages, pageSize: PAGE_SIZE, onPageChange: setPageIdx }}
+          teachers={teachers}
+          sessionsCount={sessions.length}
+          canExportUnit={canExportUnit}
+          exportingType={exportingType}
+          onExport={handleUnitExport}
+        />
       )}
 
-      {/* ==================== VIEW 2: TAKWIM PERJUMPAAN ==================== */}
       {activeView === 'takwim' && (
         <section className="k-card overflow-hidden">
           <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1065,12 +479,8 @@ export default function KehadiranPage({
                       <td className="py-3 px-3 font-medium text-slate-800 tabular-nums whitespace-nowrap">
                         {item.tarikh ? formatTarikhDMY(item.tarikh) : <span className="text-slate-400">Belum ditetapkan</span>}
                       </td>
-                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
-                        {item.hari || '—'}
-                      </td>
-                      <td className="py-3 px-3 text-slate-700">
-                        {item.catatan || <span className="text-slate-400">—</span>}
-                      </td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{item.hari || '—'}</td>
+                      <td className="py-3 px-3 text-slate-700">{item.catatan || <span className="text-slate-400">—</span>}</td>
                       {takwimCat === unitMeta.kategori && (
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           {unitRec ? (
