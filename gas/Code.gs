@@ -31,8 +31,8 @@ var T2_TEACHER_START_ROW = 140;
 var T3_MAX_STUDENTS = 50;
 var T3_TEACHER_START_ROW = 60;
 // Tukar kata laluan lalai melalui Tetapan Admin > Keselamatan sejurus selepas deployment baharu
-var DEFAULT_PORTAL_PASSCODE = '8212';
-var DEFAULT_ADMIN_PASSCODE = 'admin8212';
+var DEFAULT_PORTAL_PASSCODE = '1234';
+var DEFAULT_ADMIN_PASSCODE = 'admin1234';
 var AUTH_MAX_ATTEMPTS = 15;
 var AUTH_LOCK_SECONDS = 120; // 2 minit had cubaan salah untuk Admin
 var PORTAL_AUTH_MAX_ATTEMPTS = 30;
