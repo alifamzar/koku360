@@ -26,7 +26,7 @@
  */
 
 // ID Google Sheets Induk Koku360 SKSJ (mengandungi tab "Murid")
-var MASTER_SHEET_ID = '16H-e5lbRPMyhBYVxBGzzMSwKB8ykewF3mYAiKpODakA';
+var MASTER_SHEET_ID = '14byQ8pzfW4hd9UxSLnY0RcREgJHhhT9XkdK75Kubro4';
 var SESI_AKTIF = '2027';
 var MIN_PERJUMPAAN = 12;
 

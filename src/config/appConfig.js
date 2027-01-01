@@ -9,7 +9,7 @@
  * supaya guru boleh mencuba semua fungsi, PDF & E-Sijil serta-merta.
  */
 export const DEFAULT_GAS_URL =
-  'https://script.google.com/macros/s/AKfycbzPiTx0IyKqQI8BMLXOMALd_2j8OMot6K_cGrls4v3XqOOc5U-5V1B-16ButeqcHI7uuw/exec';
+  'https://script.google.com/macros/s/AKfycbyswQRq0pd0wZdO5shwbhbxlG_GEJKUV814-7CH-fP4fVDWeEh2KbMkuZTTU47uUgBn/exec';
 
 const STORAGE_GAS_URL_KEY = 'koku360_gas_url_v1';
 const STORAGE_GB_SIGN_KEY = 'koku360_gb_signature_v1';
